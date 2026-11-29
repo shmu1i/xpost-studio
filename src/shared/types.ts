@@ -40,6 +40,8 @@ export interface MediaItem {
   videoUrl?: string | null;
   /** Video duration in ms. Null for photos, gifs (they loop), and when unknown. */
   durationMs?: number | null;
+  /** The author's description of the image (alt text), or null. Optional in TS; always sent. */
+  altText?: string | null;
 }
 
 export interface PollChoice {
@@ -184,6 +186,13 @@ export interface Post {
   quoteUnavailableReason?: string | null;
   /** X Article (long-form post) attached to this post, or null. Optional in TS; always sent. */
   article?: Article | null;
+  /** The author or X flagged the media as sensitive (X blurs it behind a warning). Optional in TS; always sent. */
+  sensitive?: boolean;
+  /**
+   * Set when the link was a repost (retweet) of this post: who reposted it. `post` is the original
+   * (its id differs from the requested one). Null otherwise, and always null from syndication. Optional in TS; always sent.
+   */
+  repostedBy?: Author | null;
   /** Where this post's data came from. Optional in TS; always sent. */
   source?: PostSource;
   /** This post's text is definitely incomplete. Optional in TS; always sent. */
@@ -242,12 +251,31 @@ export interface TweetResponse {
   thread?: ThreadInfo | null;
   /** True when `post.article` exists but its full body is not available. False otherwise. */
   articleTruncated?: boolean;
+  /** Set when `post` is an older version of an edited post: the id of the latest version. Null otherwise. */
+  latestVersionId?: string | null;
 }
+
+/**
+ * Why a post cannot be shown (404 responses, unavailable quotes and reply-chain entries).
+ * - `private`: protected account, only approved followers can see it
+ * - `deleted`: X says the post was deleted
+ * - `suspended`: the author's account is suspended
+ * - `deactivated`: the author's account no longer exists
+ * - `blocked`: the author blocked the viewer X's data comes from
+ * - `withheld`: withheld in some countries (legal request)
+ * - `age_restricted`: X hides it from logged-out viewers (sensitive / adult content)
+ * - `not_found`: no source knows this id (deleted, or the link is wrong)
+ * - `unavailable`: X hides it without saying why
+ */
+export type UnavailableReason = "private" | "deleted" | "suspended" | "deactivated" | "blocked" | "withheld" | "age_restricted" | "not_found" | "unavailable";
 
 export interface TweetError {
   ok: false;
+  /** Plain-language message, safe to show to the user as is. */
   error: string;
   status: number;
+  /** Only on 404 from /api/tweet: why the post cannot be shown. */
+  reason?: UnavailableReason;
 }
 
 /* ------------------------------------------------------------ export log */

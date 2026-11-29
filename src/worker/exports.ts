@@ -109,7 +109,9 @@ function validate(body: unknown): { ok: true; value: ExportRequest } | { ok: fal
 /* -------------------------------------------------------- POST /exports */
 
 export async function handleCreateExport(request: Request, env: Env, cors: JsonHeaders): Promise<Response> {
-  if (!(request.headers.get("content-type") ?? "").includes("application/json")) return fail("Content-Type must be application/json", 415, cors);
+  // Compare the MIME essence: "text/plain; x=application/json" (a CORS-safelisted type) must not pass.
+  const mime = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (mime !== "application/json") return fail("Content-Type must be application/json", 415, cors);
   const raw = await request.text();
   if (raw.length > MAX_BODY_BYTES) return fail("Body too large", 413, cors);
   let body: unknown;

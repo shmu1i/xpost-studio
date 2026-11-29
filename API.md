@@ -13,6 +13,7 @@ The XPost Studio Worker serves the editor and a small JSON API under `/api/*`.
   ```json
   { "ok": false, "error": "Human readable message", "status": 404 }
   ```
+  `error` is plain language and safe to show to the user as is. `404`s from `/api/tweet` also carry `reason` (see below).
 - Timestamps are Unix epoch milliseconds (`number`).
 - Ids of posts are decimal strings (snowflakes do not fit in a double).
 - **Nullability:** a field typed `T | null` is always present and may be `null`. A field marked *omitted when false* (only `Segment.href/bold/italic/strikethrough`) can be missing. No other field is ever omitted.
@@ -35,13 +36,15 @@ Preflight for the restricted endpoints returns `403` for other origins; a POST c
 
 Loads one X post and, optionally, its quote chain, reply ancestors and self-thread.
 
-Sources, in order: FxTwitter (full long-post text, facets, articles), vxtwitter (fallback, may drop text after links in long posts), X syndication (fallback, long posts cut at about 280 characters). Fallbacks never hide truncation: see `truncated` / `possiblyTruncated` at the top level and on every post.
+Sources, in order: FxTwitter API v2 (full long-post text, facets, articles), vxtwitter (fallback, may drop text after links in long posts), X syndication (fallback, long posts cut at about 280 characters). Fallbacks never hide truncation: see `truncated` / `possiblyTruncated` at the top level and on every post.
+
+The requested post (not its quotes or ancestors) is also cross-checked against X syndication, in parallel with FxTwitter. This catches long posts from early 2023 that FxTwitter returns as short text (the full text then comes from vxtwitter, flagged `possiblyTruncated`), and edits (`latestVersionId`).
 
 ### Path and query parameters
 
 | Param | Type | Default | Range | Meaning |
 |---|---|---|---|---|
-| `:id` | digits | - | 1-25 digits | Post id. Anything else returns `400`. |
+| `:id` | digits | - | 1 to 2^63-1 | Post id (leading zeros are ignored). Anything else, including ids above 2^63-1 or longer than 19 digits, returns `400`. |
 | `quoteDepth` | int | `3` | 1-10 (clamped) | Quote levels to return below the post: `post.quote` is depth 1, `post.quote.quote` depth 2, and so on. |
 | `ancestors` | int | `5` | 0-20 (clamped) | Number of posts above a reply to return (nearest ones). `0` turns the lookup off. |
 | `thread` | flag | off | `1`, `true`, `yes`, `on` or empty | Also return the author's self-thread. |
@@ -69,8 +72,25 @@ Out-of-range numbers are clamped, and invalid numbers fall back to the default. 
 | `ancestorsRootReached` | `boolean` | `ancestors[0]` is the conversation root (also `true` for non-replies). `false` when the chain is cut by the limit, or stops at an unavailable post whose own parent is unknown. |
 | `thread` | `ThreadInfo \| null` | `null` unless `thread=1`. |
 | `articleTruncated` | `boolean` | `post.article` exists but its full body is not available (same as `post.article.truncated`). `false` when there is no article. |
+| `latestVersionId` | `string \| null` | Set when the link points at an older version of an edited post: the id of the latest version (a warning says so too). Offer "show the latest version". `null` otherwise. |
 
-Status codes: `200`, `400` (bad id), `404` (post deleted, private, age-restricted or never existed), `502` (every source failed). A missing *quoted* or *ancestor* post never fails the request; it becomes a placeholder (see below).
+Status codes: `200`, `400` (bad id), `404` (the post can't be shown, see `reason`), `502` (every source failed). A missing *quoted* or *ancestor* post never fails the request; it becomes a placeholder (see below).
+
+A `404` body is `{ ok: false, error, status: 404, reason }`, with `error` already worded for people:
+
+| `reason` | Meaning | `error` |
+|---|---|---|
+| `private` | Protected account | This post is from a private account. X only shows it to people the author approved. |
+| `deleted` | X says it was deleted | This post was deleted by its author. |
+| `suspended` | The author's account is suspended | This post is from a suspended account, so X no longer shows it. |
+| `deactivated` | The author's account no longer exists | This post is from an account that no longer exists. |
+| `blocked` | The author limited who can see it | The author has limited who can see this post, so it can't be loaded. |
+| `withheld` | Withheld in some countries | This post is withheld in some countries, so X doesn't show it here. |
+| `age_restricted` | Hidden from logged-out viewers | X only shows this post to signed-in adults (age-restricted content), so it can't be loaded. |
+| `not_found` | No source knows the id | Couldn't find this post. It may have been deleted, or the link may be wrong. |
+| `unavailable` | X hides it without saying why | X says this post is unavailable. It may be deleted, private or restricted. |
+
+Quote placeholders (`quoteUnavailableReason`) and reply-chain placeholders (`unavailableReason`) use the same sentences. `404`s may be cached by the browser for 60 seconds.
 
 Headers: `X-Cache: HIT|MISS`, `X-Source`, `Cache-Control: public, max-age=600`. Only complete results are cached, meaning nothing truncated, no transient errors and no missing article body.
 
@@ -87,7 +107,7 @@ Headers: `X-Cache: HIT|MISS`, `X-Source`, `Cache-Control: public, max-age=600`. 
 | `lang` | `string \| null` | |
 | `isLong` | `boolean` | X Premium long post. |
 | `metrics` | `Metrics` | |
-| `media` | `MediaItem[]` | Up to 4. |
+| `media` | `MediaItem[]` | Usually up to 4, but X now allows more (posts with 6, 7, 10 and 11 items exist). Don't assume a maximum. |
 | `quote` | `Post \| null` | Quoted post (recursive up to `quoteDepth`). The deepest returned level always has `quote: null`. |
 | `quotedId` | `string \| null` | Id of the quoted post, even when `quote` is `null` because of the depth limit or because the quoted post is unavailable. |
 | `quoteUnavailableReason` | `string \| null` | Set when this post quotes something that could not be loaded (deleted or private). |
@@ -96,6 +116,8 @@ Headers: `X-Cache: HIT|MISS`, `X-Source`, `Cache-Control: public, max-age=600`. 
 | `replyingTo` | `{ handle: string \| null, statusId: string \| null } \| null` | |
 | `communityNote` | `string \| null` | |
 | `article` | `Article \| null` | X Article (long-form post). |
+| `repostedBy` | `Author \| null` | The link was a repost (retweet) id: `post` is the original (a different `id`) and this is who reposted it (`verified` is always `"none"`). Show "<name> reposted" like X. Null otherwise, and always null after a fallback to syndication. |
+| `sensitive` | `boolean` | X flags the media as sensitive (X shows it blurred behind a warning). Consider blurring or asking before export. |
 | `source` | `"fxtwitter" \| "vxtwitter" \| "syndication"` | Where this post's data came from. |
 | `truncated` | `boolean` | This post's text is definitely incomplete. |
 | `possiblyTruncated` | `boolean` | This post's text may be incomplete. |
@@ -129,6 +151,7 @@ Reading the quote chain on a post: `quote != null` means it is loaded. `quote ==
 | `width`, `height` | `number \| null` | Size of the original media. For videos, this is the source video. The thumbnail has the same aspect ratio but can be smaller (e.g. `ext_tw_video_thumb` tops out at 720x1280 for a 2160x3840 video). |
 | `aspectRatio` | `number \| null` | `width / height`, 4 decimals. |
 | `videoUrl` | `string \| null` | mp4 for video and gif, `null` for photos. Not served by `/api/media`. |
+| `altText` | `string \| null` | The author's image description, when given. |
 | `durationMs` | `number \| null` | Videos only. `null` for photos and gifs (gifs loop) or when unknown. Use it for a play badge and duration label. |
 
 ### `Poll`, `LinkCard`
@@ -138,6 +161,9 @@ Poll     { choices: { label: string, count: number | null, percentage: number }[
 LinkCard { url: string | null, title: string | null, description: string | null, domain: string | null,
            image: { url: string, width: number | null, height: number | null } | null }
 ```
+
+- `Poll.status`: `"Final results"`, or the time left for an open poll (`"3 days left"`, `"5 hours left"`, `"12 minutes left"`, computed when the post was fetched, so up to 10 minutes stale), or `null` when the source doesn't say.
+- `LinkCard`: website, YouTube/player, app and broadcast cards. At least one of `title` and `image` is set. A YouTube link in a quoted or reply-chain post may have `title: null` and a YouTube thumbnail (`i.ytimg.com`, proxy it through `/api/media`); on the requested post the title comes from X. Posts with their own photos or videos never get a card (as on X). Ad cards (promoted "convo" cards, message-me cards) are never returned.
 
 ### `ThreadItem` (ancestors and thread entries)
 
@@ -277,7 +303,7 @@ An article block (from `GET /api/tweet/2069465879696576844`):
 
 ## `GET /api/media?url=<https url>`
 
-Same-origin image proxy so the export canvas never taints. Only `pbs.twimg.com`, `abs.twimg.com`, `video.twimg.com` and `mosaic.fxtwitter.com` are allowed, and only `image/*` responses are passed through. Errors are `text/plain`: `400` (missing or invalid url), `403` (host not allowed), `404` or `502` (upstream), `415` (not an image). Cached for 7 days.
+Same-origin image proxy so the export canvas never taints. Only `pbs.twimg.com`, `abs.twimg.com`, `video.twimg.com`, `mosaic.fxtwitter.com` and `i.ytimg.com` (YouTube thumbnails in link cards) are allowed, and only `image/*` responses are passed through. Errors are `text/plain`: `400` (missing or invalid url), `403` (host not allowed), `404` or `502` (upstream), `415` (not an image). Cached for 7 days.
 
 ## `GET /api/health`
 
