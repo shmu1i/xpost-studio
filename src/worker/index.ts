@@ -17,12 +17,13 @@ const ANCESTORS = { def: 5, min: 0, max: 20 };
 
 /* ------------------------------------------------------------------- CORS */
 
-const PROD_ORIGIN = "https://xpost-studio.pages.dev";
+/** Public origin of the deployment, from the PUBLIC_ORIGIN var in wrangler.jsonc (set per environment). */
+let publicOrigin = "";
 
-/** Origins allowed to POST /api/exports and call /api/admin/*: production plus any localhost port. */
+/** Origins allowed to POST /api/exports and call /api/admin/*: the deployment's own origin plus any localhost port. */
 function trustedOrigin(origin: string | null): boolean {
   if (!origin) return false;
-  if (origin === PROD_ORIGIN) return true;
+  if (publicOrigin && origin === publicOrigin) return true;
   try {
     const u = new URL(origin);
     return (u.protocol === "http:" || u.protocol === "https:") && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]");
@@ -202,6 +203,7 @@ export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
+    publicOrigin = (env.PUBLIC_ORIGIN ?? "").replace(/\/$/, "");
 
     if (!pathname.startsWith("/api/")) {
       // Everything else: static assets with SPA fallback (configured in wrangler.jsonc).

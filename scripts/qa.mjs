@@ -1,7 +1,7 @@
 // Full QA pass over XPost Studio: drives the editor in headless Chromium, exports images
 // and checks them pixel-wise against the live preview.
 //
-// Usage: node scripts/qa.mjs [baseUrl]            (default: the live workers.dev deployment)
+// Usage: node scripts/qa.mjs [baseUrl]            (default: $BASE_URL, else http://localhost:8787)
 //        ONLY=input,posts node scripts/qa.mjs http://localhost:8787   (npm run preview)
 // Groups: api input posts display edit themes backdrop canvas card frame transform export split ui mobile
 // Output: test-output/qa/ (exports, screenshots, results.json). Exit code 1 if any check fails.
@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const BASE = (process.argv[2] ?? "https://xpost-studio.pages.dev").replace(/\/$/, "");
+const BASE = (process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const OUT = join(process.cwd(), "test-output", "qa");
 mkdirSync(OUT, { recursive: true });
 const only = process.env.ONLY?.split(",").map((s) => s.trim());

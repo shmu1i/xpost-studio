@@ -2,7 +2,7 @@
 
 The XPost Studio Worker serves the editor and a small JSON API under `/api/*`.
 
-- Production: `https://xpost-studio.pages.dev`
+- Production: the deployment's own origin (configured as `PUBLIC_ORIGIN` in `wrangler.jsonc`). All paths below are relative to it.
 - Local: `npx wrangler dev --port 8787 --local` (after `npx wrangler d1 migrations apply xpost-studio --local`)
 - TypeScript source of truth for every shape below: `src/shared/types.ts`
 
@@ -24,7 +24,7 @@ The XPost Studio Worker serves the editor and a small JSON API under `/api/*`.
 | Endpoint | Allowed origins | Methods |
 |---|---|---|
 | `GET /api/tweet/:id`, `/api/media`, `/api/health` | `*` | `GET, HEAD, OPTIONS` |
-| `POST /api/exports` | `https://xpost-studio.pages.dev`, `http(s)://localhost:<any port>`, `127.0.0.1`, `[::1]` | `POST, OPTIONS` |
+| `POST /api/exports` | the deployment's own origin (`PUBLIC_ORIGIN`), `http(s)://localhost:<any port>`, `127.0.0.1`, `[::1]` | `POST, OPTIONS` |
 | `GET /api/admin/*` | same as `POST /api/exports` | `GET, OPTIONS` |
 
 Preflight for the restricted endpoints returns `403` for other origins; a POST carrying a foreign `Origin` header is rejected with `403`. Requests without an `Origin` header (curl, native apps) are allowed. Allowed request headers: `Content-Type, Authorization`.
@@ -359,7 +359,7 @@ Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `s
 `perDay` days are UTC and newest first; days without exports are missing. In `countries`, `"unknown"` means Cloudflare gave no country.
 
 ```
-curl -H "Authorization: Bearer $ADMIN_TOKEN" https://xpost-studio.pages.dev/api/admin/stats?days=7
+curl -H "Authorization: Bearer $ADMIN_TOKEN" "$BASE_URL/api/admin/stats?days=7"
 ```
 
 ---

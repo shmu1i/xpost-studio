@@ -5,6 +5,7 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	ASSETS: Fetcher;
 	ADMIN_TOKEN: string;
+	PUBLIC_ORIGIN: string;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

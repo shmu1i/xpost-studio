@@ -6,7 +6,7 @@ Paste a link, get a polished screenshot. Long posts (X Premium "note tweets", up
 characters), X Articles, threads, nested quotes and reply chains are rendered completely —
 nothing is cut off, clamped or silently truncated.
 
-**Live:** https://xpost-studio.pages.dev
+**Live:** see the deployment configured in `wrangler.jsonc` (`PUBLIC_ORIGIN`).
 
 ## Features
 

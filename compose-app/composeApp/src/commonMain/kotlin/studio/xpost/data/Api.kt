@@ -7,8 +7,8 @@ import io.ktor.http.encodeURLParameter
 import kotlinx.serialization.json.Json
 import studio.xpost.model.TweetResponse
 
-/** During the spike the client talks to the live Worker directly (it sends `Access-Control-Allow-Origin: *`). */
-const val DEFAULT_API_BASE = "https://xpost-studio.pages.dev"
+/** The app is served by the Worker, so the API is same-origin (relative). `?api=<origin>` overrides it for local runs. */
+const val DEFAULT_API_BASE = ""
 
 private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
 

@@ -21,6 +21,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Public origin of this deployment (used for the CORS allowlist of /api/exports and /api/admin/*).
+  "vars": { "PUBLIC_ORIGIN": "https://xpost-studio.pages.dev" },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1
