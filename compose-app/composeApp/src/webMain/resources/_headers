@@ -1,0 +1,5 @@
+# Workers static assets: webpack emits content-hashed .wasm names, so they can be cached forever.
+/*.wasm
+  Cache-Control: public, max-age=31536000, immutable
+/composeResources/*
+  Cache-Control: public, max-age=604800

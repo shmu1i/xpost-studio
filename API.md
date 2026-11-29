@@ -1,0 +1,372 @@
+# XPost Studio API
+
+The XPost Studio Worker serves the editor and a small JSON API under `/api/*`.
+
+- Production: `https://xpost-studio.pages.dev`
+- Local: `npx wrangler dev --port 8787 --local` (after `npx wrangler d1 migrations apply xpost-studio --local`)
+- TypeScript source of truth for every shape below: `src/shared/types.ts`
+
+## Conventions
+
+- All responses are JSON (`application/json; charset=utf-8`), except `/api/media` (image bytes) and `/api/health` (`ok`).
+- Errors always have the shape `TweetError`:
+  ```json
+  { "ok": false, "error": "Human readable message", "status": 404 }
+  ```
+- Timestamps are Unix epoch milliseconds (`number`).
+- Ids of posts are decimal strings (snowflakes do not fit in a double).
+- **Nullability:** a field typed `T | null` is always present and may be `null`. A field marked *omitted when false* (only `Segment.href/bold/italic/strikethrough`) can be missing. No other field is ever omitted.
+  Some fields are declared optional (`?`) in `types.ts` only because the editor builds posts by hand; the API always sends them. They are listed as non-optional here.
+- Kotlin mapping hint: `T | null` -> `T?`, omitted-when-false booleans -> `Boolean = false`, `href` -> `String? = null`, string unions -> enums with `@SerialName`.
+
+## CORS
+
+| Endpoint | Allowed origins | Methods |
+|---|---|---|
+| `GET /api/tweet/:id`, `/api/media`, `/api/health` | `*` | `GET, HEAD, OPTIONS` |
+| `POST /api/exports` | `https://xpost-studio.pages.dev`, `http(s)://localhost:<any port>`, `127.0.0.1`, `[::1]` | `POST, OPTIONS` |
+| `GET /api/admin/*` | same as `POST /api/exports` | `GET, OPTIONS` |
+
+Preflight for the restricted endpoints returns `403` for other origins; a POST carrying a foreign `Origin` header is rejected with `403`. Requests without an `Origin` header (curl, native apps) are allowed. Allowed request headers: `Content-Type, Authorization`.
+
+---
+
+## `GET /api/tweet/:id`
+
+Loads one X post and, optionally, its quote chain, reply ancestors and self-thread.
+
+Sources, in order: FxTwitter (full long-post text, facets, articles), vxtwitter (fallback, may drop text after links in long posts), X syndication (fallback, long posts cut at about 280 characters). Fallbacks never hide truncation: see `truncated` / `possiblyTruncated` at the top level and on every post.
+
+### Path and query parameters
+
+| Param | Type | Default | Range | Meaning |
+|---|---|---|---|---|
+| `:id` | digits | - | 1-25 digits | Post id. Anything else returns `400`. |
+| `quoteDepth` | int | `3` | 1-10 (clamped) | Quote levels to return below the post: `post.quote` is depth 1, `post.quote.quote` depth 2, and so on. |
+| `ancestors` | int | `5` | 0-20 (clamped) | Number of posts above a reply to return (nearest ones). `0` turns the lookup off. |
+| `thread` | flag | off | `1`, `true`, `yes`, `on` or empty | Also return the author's self-thread. |
+| `nocache` | flag | off | - | Skip all caches (still writes fresh results). |
+| `force` | `vxtwitter` \| `syndication` | none | - | Debug: skip FxTwitter (and vxtwitter) for the main post. Never cached. |
+
+Out-of-range numbers are clamped, and invalid numbers fall back to the default. `quoteDepth=0` is treated as `1`.
+
+### Response: `TweetResponse`
+
+| Field | Type | Notes |
+|---|---|---|
+| `ok` | `true` | |
+| `source` | `"fxtwitter" \| "vxtwitter" \| "syndication"` | Source of the main post. |
+| `truncated` | `boolean` | The main post's text is definitely incomplete. |
+| `possiblyTruncated` | `boolean` | The main post's text may be incomplete. |
+| `warnings` | `string[]` | Human-readable notes. These include truncation anywhere in the response, fallbacks, cut chains and missing article bodies. Show them to the user. |
+| `fetchedAt` | `number` | epoch ms |
+| `post` | `Post` | The post, with its quote chain nested in `post.quote`. |
+| `quoteDepth` | `number` | Effective limit after clamping. |
+| `quoteDepthReached` | `number` | Levels actually returned (`0` = no quote). |
+| `quoteTruncatedAtDepth` | `number \| null` | Set when the chain goes, or may go, deeper than what was returned. It is the depth of the last returned level, whose `quotedId` normally points further. In the rare case that a level could only be taken from its parent's inline copy (upstream error or the per-call limit), `quotedId` may be `null` because the continuation is unknown, and a warning explains this. Offer "show all" by repeating the request with `quoteDepth=10`, or with `/api/tweet/<that quotedId>` for chains deeper than 10. |
+| `ancestors` | `ThreadItem[]` | The reply chain above `post`, **oldest first**. Empty when `post` is not a reply or when `ancestors=0`. |
+| `ancestorsTruncated` | `boolean` | More ancestors exist above `ancestors[0]`. Raise `ancestors` to get them. |
+| `ancestorsRootReached` | `boolean` | `ancestors[0]` is the conversation root (also `true` for non-replies). `false` when the chain is cut by the limit, or stops at an unavailable post whose own parent is unknown. |
+| `thread` | `ThreadInfo \| null` | `null` unless `thread=1`. |
+| `articleTruncated` | `boolean` | `post.article` exists but its full body is not available (same as `post.article.truncated`). `false` when there is no article. |
+
+Status codes: `200`, `400` (bad id), `404` (post deleted, private, age-restricted or never existed), `502` (every source failed). A missing *quoted* or *ancestor* post never fails the request; it becomes a placeholder (see below).
+
+Headers: `X-Cache: HIT|MISS`, `X-Source`, `Cache-Control: public, max-age=600`. Only complete results are cached, meaning nothing truncated, no transient errors and no missing article body.
+
+### `Post`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | `string` | |
+| `url` | `string` | `https://x.com/<handle>/status/<id>` |
+| `author` | `Author` | |
+| `createdAt` | `number \| null` | epoch ms |
+| `text` | `string` | Full plain text, with URLs expanded and media and quote links removed. May be `""` (e.g. a post that only quotes, or an article post). |
+| `segments` | `Segment[]` | Rich text for rendering; concatenating `segment.text` gives the display text. |
+| `lang` | `string \| null` | |
+| `isLong` | `boolean` | X Premium long post. |
+| `metrics` | `Metrics` | |
+| `media` | `MediaItem[]` | Up to 4. |
+| `quote` | `Post \| null` | Quoted post (recursive up to `quoteDepth`). The deepest returned level always has `quote: null`. |
+| `quotedId` | `string \| null` | Id of the quoted post, even when `quote` is `null` because of the depth limit or because the quoted post is unavailable. |
+| `quoteUnavailableReason` | `string \| null` | Set when this post quotes something that could not be loaded (deleted or private). |
+| `poll` | `Poll \| null` | |
+| `card` | `LinkCard \| null` | |
+| `replyingTo` | `{ handle: string \| null, statusId: string \| null } \| null` | |
+| `communityNote` | `string \| null` | |
+| `article` | `Article \| null` | X Article (long-form post). |
+| `source` | `"fxtwitter" \| "vxtwitter" \| "syndication"` | Where this post's data came from. |
+| `truncated` | `boolean` | This post's text is definitely incomplete. |
+| `possiblyTruncated` | `boolean` | This post's text may be incomplete. |
+
+Reading the quote chain on a post: `quote != null` means it is loaded. `quote == null && quotedId != null && quoteUnavailableReason == null` means there are more levels (beyond the depth limit). `quoteUnavailableReason != null` means the quoted post is gone.
+
+### `Author`
+
+`{ name: string, handle: string, avatar: string | null, verified: "none" | "blue" | "gold" | "grey" }`. `avatar` is the 400x400 pbs URL.
+
+### `Segment`
+
+| Field | Type | Notes |
+|---|---|---|
+| `kind` | `"text" \| "mention" \| "hashtag" \| "cashtag" \| "url"` | |
+| `text` | `string` | Display text. `url` segments in posts use X's short display form; in articles they use the link's anchor text. |
+| `href` | `string` | Omitted for `text`. |
+| `bold`, `italic` | `boolean` | Omitted when false. |
+| `strikethrough` | `boolean` | Omitted when false (articles only). |
+
+### `Metrics`
+
+`{ replies, reposts, quotes, likes, bookmarks, views }`, each `number | null` (`null` when the source does not provide it: vxtwitter has no quotes, bookmarks or views; syndication has no reposts, quotes, bookmarks or views).
+
+### `MediaItem`
+
+| Field | Type | Notes |
+|---|---|---|
+| `type` | `"photo" \| "video" \| "gif"` | |
+| `url` | `string` | Photo, or video or gif thumbnail, at the **highest resolution**: `https://pbs.twimg.com/<path>?format=jpg&name=orig`. Use the `format=` form; with a `.jpg` path pbs ignores `name=orig` for video thumbnails and serves 1200x675 instead of 1280x720. Replace `name=orig` with `large` (max 2048), `medium` or `small` for lighter copies (thumbnails of 4K videos are 3840x2160 at `orig`). Load it through `/api/media`. |
+| `width`, `height` | `number \| null` | Size of the original media. For videos, this is the source video. The thumbnail has the same aspect ratio but can be smaller (e.g. `ext_tw_video_thumb` tops out at 720x1280 for a 2160x3840 video). |
+| `aspectRatio` | `number \| null` | `width / height`, 4 decimals. |
+| `videoUrl` | `string \| null` | mp4 for video and gif, `null` for photos. Not served by `/api/media`. |
+| `durationMs` | `number \| null` | Videos only. `null` for photos and gifs (gifs loop) or when unknown. Use it for a play badge and duration label. |
+
+### `Poll`, `LinkCard`
+
+```ts
+Poll     { choices: { label: string, count: number | null, percentage: number }[], totalVotes: number | null, status: string | null }
+LinkCard { url: string | null, title: string | null, description: string | null, domain: string | null,
+           image: { url: string, width: number | null, height: number | null } | null }
+```
+
+### `ThreadItem` (ancestors and thread entries)
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | `string` | |
+| `url` | `string` | |
+| `available` | `boolean` | `false` for deleted, private or failed posts. |
+| `post` | `Post \| null` | Non-null exactly when `available`. Its `quote` is the single inline level (chains are expanded only for the main post); `quotedId` tells whether it quotes something. |
+| `unavailableReason` | `string \| null` | Non-null exactly when not `available`. |
+
+### `ThreadInfo`
+
+| Field | Type | Notes |
+|---|---|---|
+| `items` | `ThreadItem[]` | The author's consecutive self-replies, oldest first, **including the requested post** (whose item holds the fully expanded `post`). |
+| `focalIndex` | `number` | Index of the requested post in `items`. |
+| `complete` | `boolean` | `false` if the thread source failed and only the earlier posts could be walked, or if it was capped at 100 posts. |
+
+Ancestors and thread overlap by design: in a self-thread, the posts above the requested one appear in both `ancestors` (limited by `ancestors=`) and `thread.items` (unlimited).
+
+### `Article` (X Articles)
+
+FxTwitter returns the **full** article body (Draft.js blocks). vxtwitter and syndication only give the title, preview and cover, so after a fallback `blocks` is empty and `truncated` is `true`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | `string` | Article id, which is not the post id. |
+| `url` | `string` | `https://x.com/i/article/<id>` |
+| `title` | `string` | |
+| `previewText` | `string` | X's teaser (about 200 chars). |
+| `coverImage` | `ArticleMedia \| null` | |
+| `createdAt`, `modifiedAt` | `number \| null` | epoch ms |
+| `blocks` | `ArticleBlock[]` | The body in order. Empty when `truncated`. |
+| `truncated` | `boolean` | |
+
+`ArticleBlock`:
+
+| Field | Type | Notes |
+|---|---|---|
+| `type` | `"paragraph" \| "heading1" \| "heading2" \| "heading3" \| "blockquote" \| "unorderedListItem" \| "orderedListItem" \| "codeBlock" \| "media" \| "post" \| "divider"` | Unknown Draft.js text blocks become `paragraph`; text is never dropped. Ordered list numbers are not sent: count consecutive `orderedListItem` blocks. |
+| `segments` | `Segment[]` | Text blocks: bold, italic and strikethrough, links (`url`, with `text` = anchor text) and mentions. `[]` for media, post and divider. |
+| `text` | `string` | Plain text; `""` for media, post and divider. |
+| `depth` | `number` | List nesting (0 = top level). |
+| `media` | `ArticleMedia[]` | `media` blocks only, otherwise `[]`. |
+| `caption` | `string \| null` | `media` blocks only. |
+| `postId` | `string \| null` | `post` blocks: an embedded X post. Load it with `/api/tweet/<postId>`. |
+
+`ArticleMedia`: `{ type: "photo" | "video" | "gif", url: string, width: number | null, height: number | null, aspectRatio: number | null, videoUrl: string | null, durationMs: number | null, palette: { r, g, b, percentage }[] }`. `palette` holds X's own dominant colors, largest first; it may be `[]`.
+
+The post that carries an article usually has `text: ""`, or a short teaser with the article link removed.
+
+### Examples
+
+A reply with a 2-ancestor limit (the chain has 4):
+
+```
+GET /api/tweet/2124983125864489152?ancestors=2
+```
+```json
+{
+  "ok": true, "source": "fxtwitter", "truncated": false, "possiblyTruncated": false,
+  "warnings": [], "fetchedAt": 1795972389500,
+  "post": {
+    "id": "2124983125864489152",
+    "url": "https://x.com/SearchDataEng/status/2124983125864489152",
+    "author": { "name": "Clint J.", "handle": "SearchDataEng", "avatar": "https://pbs.twimg.com/profile_images/1691604757465763841/YcQynoG__400x400.jpg", "verified": "blue" },
+    "createdAt": 1795470432000,
+    "text": "@shutupwarren @sama I was going to respond until I saw the 🇨🇦 , fr .. fr!",
+    "segments": [
+      { "kind": "mention", "text": "@shutupwarren", "href": "https://x.com/shutupwarren" },
+      { "kind": "text", "text": " " },
+      { "kind": "mention", "text": "@sama", "href": "https://x.com/sama" },
+      { "kind": "text", "text": " I was going to respond until I saw the 🇨🇦 , fr .. fr!" }
+    ],
+    "lang": "en", "isLong": false,
+    "metrics": { "replies": 1, "reposts": 0, "quotes": 0, "likes": 1, "bookmarks": 0, "views": 12 },
+    "media": [], "quote": null, "poll": null, "card": null,
+    "replyingTo": { "handle": "shutupwarren", "statusId": "2124964342202569165" },
+    "communityNote": null, "quotedId": null, "quoteUnavailableReason": null, "article": null,
+    "source": "fxtwitter", "truncated": false, "possiblyTruncated": false
+  },
+  "quoteDepth": 3, "quoteDepthReached": 0, "quoteTruncatedAtDepth": null,
+  "ancestors": [
+    { "id": "2124613167016005746", "url": "https://x.com/SearchDataEng/status/2124613167016005746", "available": true, "post": { "...": "Post" }, "unavailableReason": null },
+    { "id": "2124964342202569165", "url": "https://x.com/shutupwarren/status/2124964342202569165", "available": true, "post": { "...": "Post" }, "unavailableReason": null }
+  ],
+  "ancestorsTruncated": true, "ancestorsRootReached": false,
+  "thread": null, "articleTruncated": false
+}
+```
+
+An unavailable ancestor placeholder:
+
+```json
+{ "id": "2126958980073480230", "url": "https://x.com/i/status/2126958980073480230", "available": false, "post": null,
+  "unavailableReason": "This post is unavailable. It may be deleted, private, or age-restricted." }
+```
+
+A quote chain cut by the limit (`GET /api/tweet/2126958980073480231`, default `quoteDepth=3`; the chain has 5 levels):
+
+```json
+{
+  "post": { "id": "2126958980073480231", "quotedId": "2126957699581751419",
+    "quote": { "id": "2126957699581751419", "quotedId": "2125944241042186601",
+      "quote": { "id": "2125944241042186601", "quotedId": "2122003192708018240",
+        "quote": { "id": "2122003192708018240", "quotedId": "2105276466019672559", "quote": null, "quoteUnavailableReason": null } } } },
+  "quoteDepth": 3, "quoteDepthReached": 3, "quoteTruncatedAtDepth": 3
+}
+```
+
+A thread (`GET /api/tweet/1925927309380321640?thread=1`):
+
+```json
+{ "thread": { "items": [ { "id": "1925927289029636536", "available": true, "post": { "...": "Post" } }, "... 14 items ..." ],
+              "focalIndex": 5, "complete": true } }
+```
+
+An article block (from `GET /api/tweet/2069465879696576844`):
+
+```json
+{ "type": "unorderedListItem", "text": "With @NotionHQ, we're building Custom Agents that understand large Notion workspaces.", "depth": 0,
+  "segments": [ { "kind": "text", "text": "With " },
+                { "kind": "mention", "text": "@NotionHQ", "href": "https://x.com/NotionHQ" },
+                { "kind": "text", "text": ", we're building Custom Agents that understand large Notion workspaces." } ],
+  "media": [], "caption": null, "postId": null }
+```
+
+### How it works and its limits
+
+- **Quotes:** FxTwitter inlines only one quote level, so each level is fetched on its own and cached per post for 10 minutes. vxtwitter is asked in parallel because its nested `qrt.qrtURL` reveals the id two levels down. Ids advance two levels per round trip, and full fetches of the known levels run concurrently. Cycles are cut with a warning.
+- **Ancestors and thread:** one call to FxTwitter `/2/thread/:id` gives the whole chain above the post (any author, root first) plus the author's continuation below it. Missing entries (tombstones), failures and chains cut short are filled in by fetching parents one by one.
+- **Per-call budget:** a single `/api/tweet` call makes at most 46 subrequests for its expansions (upstream fetches plus per-post Cache API reads and writes, which share the Workers quota of 50 on the Free plan). If an expansion hits the limit, it stops with a warning and a truncation marker (`quoteTruncatedAtDepth`, `ancestorsTruncated`) rather than failing.
+- Ancestor and thread posts get one inline quote level; only the main post's chain is expanded.
+
+---
+
+## `GET /api/media?url=<https url>`
+
+Same-origin image proxy so the export canvas never taints. Only `pbs.twimg.com`, `abs.twimg.com`, `video.twimg.com` and `mosaic.fxtwitter.com` are allowed, and only `image/*` responses are passed through. Errors are `text/plain`: `400` (missing or invalid url), `403` (host not allowed), `404` or `502` (upstream), `415` (not an image). Cached for 7 days.
+
+## `GET /api/health`
+
+`200 ok` (text).
+
+---
+
+## `POST /api/exports`
+
+Records one exported image and returns a stamp to embed in it.
+
+Request headers: `Content-Type: application/json`. Body (`ExportRequest`, max 4 KB):
+
+| Field | Type | Rules |
+|---|---|---|
+| `postId` | `string \| null` | Digits, or `null` for a manually written post. |
+| `format` | `string` | Required, 1-16 of `[a-z0-9+-]` (`png`, `jpeg`, `webp`, `zip`...). |
+| `scale` | `number` | 0.05-20 |
+| `width`, `height` | `number` | 1-100000, rounded |
+| `theme` | `string \| null` | max 64 chars |
+| `client` | `{ lang: string \| null, tz: string \| null, viewport: { width: number, height: number } \| null } \| null` | `viewport` also accepts `"1600x900"`. |
+
+```
+POST /api/exports
+{"postId":"2126958980073480231","format":"png","scale":2,"width":2160,"height":2700,"theme":"midnight",
+ "client":{"lang":"he-IL","tz":"Asia/Jerusalem","viewport":{"width":1600,"height":900}}}
+```
+`201 Created`:
+```json
+{ "ok": true, "exportId": "nkK7GGeOg7WR", "stamp": "XS1-nkK7GGeOg7WR-KUpLEn" }
+```
+
+- `exportId`: 12 URL-safe random chars (72 bits).
+- `stamp`: `XS1-<exportId>-<6 chars>`, 23 ASCII chars. The last part is an HMAC of the id, which lets the admin lookup tell a real stamp from a forged one. Embed it in PNG `tEXt`, JPEG/WebP EXIF/XMP and the invisible watermark.
+- The server also stores `CF-Connecting-IP`, `request.cf` country, region, city, ASN and AS organization, `User-Agent`, `Referer`, `Origin` and the time.
+
+Errors: `400` (validation, with a message naming the field), `403` (origin not allowed), `405`, `413` (body too large), `415` (not JSON), `429` (rate limit: 30 per minute and 1000 per day per IP; has `Retry-After: 60`), `500`.
+
+---
+
+## Admin endpoints
+
+Both require `Authorization: Bearer <ADMIN_TOKEN>` (Worker secret). They return `401` with `WWW-Authenticate` for a wrong or missing token, and `503` if the secret is not set. Responses are `Cache-Control: no-store`.
+
+### `GET /api/admin/exports`
+
+| Param | Default | Notes |
+|---|---|---|
+| `limit` | 50 | 1-200 |
+| `cursor` | none | `nextCursor` from the previous page (newest first). |
+| `stamp` | none | Look up the export behind a stamp found in an image. Adds `stampValid: boolean` to the response. |
+| `exportId`, `postId`, `ip`, `country` | none | Exact-match filters. |
+
+```json
+{ "ok": true,
+  "items": [ { "exportId": "LLjqt9Bq8xTi", "stamp": "XS1-LLjqt9Bq8xTi-XZU_P0", "createdAt": 1795972533325,
+               "ip": "203.0.113.7", "country": "US", "region": "New Jersey", "city": "Lakewood", "asn": 701,
+               "asOrganization": "Verizon Business", "userAgent": "Mozilla/5.0 ...", "referer": null, "origin": null,
+               "postId": null, "format": "jpeg", "scale": 1.5, "width": 1080, "height": 1350, "theme": null,
+               "clientLang": "en-US", "clientTz": "UTC", "viewportWidth": 390, "viewportHeight": 844 } ],
+  "nextCursor": "MTc5NTk3MjUzMzEyNDpmSGlEQlhFc3pwelI" }
+```
+Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `scale`, `width` and `height` is nullable. `nextCursor` is `string | null`.
+
+### `GET /api/admin/stats`
+
+| Param | Default | Notes |
+|---|---|---|
+| `days` | 30 | 1-366, the window for everything except `total`. |
+| `top` | 20 | 1-100, the length of `topPosts` and `countries`. |
+
+```json
+{ "ok": true, "days": 7, "total": 30, "totalInRange": 30,
+  "perDay": [ { "day": "2026-11-29", "count": 30 } ],
+  "topPosts": [ { "postId": "20", "count": 27 } ],
+  "countries": [ { "country": "US", "count": 30 } ],
+  "formats": [ { "format": "png", "count": 29 }, { "format": "jpeg", "count": 1 } ] }
+```
+`perDay` days are UTC and newest first; days without exports are missing. In `countries`, `"unknown"` means Cloudflare gave no country.
+
+```
+curl -H "Authorization: Bearer $ADMIN_TOKEN" https://xpost-studio.pages.dev/api/admin/stats?days=7
+```
+
+---
+
+## Setup notes
+
+- D1 database `xpost-studio`, bound as `DB`. The schema is in `migrations/`:
+  `npx wrangler d1 migrations apply xpost-studio --remote` (or `--local`).
+- Secret: `npx wrangler secret put ADMIN_TOKEN`. Locally, put `ADMIN_TOKEN=...` in `.dev.vars` (gitignored). Optional secret `STAMP_SECRET` keys the stamp HMAC; without it, `ADMIN_TOKEN` is used. Changing the key invalidates `stampValid` for older stamps, but they can still be looked up.
+- **Color hints:** "auto color" is computed on the client. The Worker does not decode images (no wasm decoder). The Compose/Skia client already has the decoded avatar and media bitmaps and can sample a downscaled copy cheaply. Article images carry X's own `palette` when available.

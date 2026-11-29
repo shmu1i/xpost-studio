@@ -1,0 +1,9 @@
+// Temporary config for checking the wasmJs distribution as Workers static assets (spike only; not deployed).
+{
+  "name": "xpost-studio-compose-spike",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./composeApp/build/dist/wasmJs/productionExecutable",
+    "not_found_handling": "single-page-application"
+  }
+}
