@@ -377,7 +377,7 @@ export default function App() {
       {/* Top bar */}
       <header className="flex flex-wrap items-center gap-2 border-b border-black/5 bg-white px-3 py-2 dark:border-white/10 dark:bg-neutral-900 md:flex-nowrap md:px-4">
         <div className="flex items-center gap-2 pr-2">
-          <img src="/favicon.svg" alt="" className="h-7 w-7" />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="h-7 w-7" />
           <span className="whitespace-nowrap text-[15px] font-bold tracking-tight">XPost Studio</span>
         </div>
         <form

@@ -197,6 +197,52 @@ function collectNested(p: TweetResponse["post"]): TweetResponse["post"][] {
   return out;
 }
 
+/* ----------------------------------------------------------------- static */
+
+/**
+ * Sub-apps that live in their own folder of the static output, each with its own index.html.
+ * The Compose app at the root relies on the platform's SPA fallback (root index.html for unknown
+ * paths); these need their own fallback, so only their paths are routed through the Worker
+ * (see the _routes.json written by scripts/build.mjs, and run_worker_first in wrangler.dev.jsonc). Their hashed or static
+ * files (/classic/assets/*, /admin/wm/*) bypass the Worker entirely.
+ */
+const SUB_APPS: { prefix: string; headers: Record<string, string> }[] = [
+  { prefix: "/classic", headers: { "Cache-Control": "no-cache" } },
+  // The admin page must never be cached or framed. Its full CSP is in its <meta> tag;
+  // frame-ancestors only works as a header.
+  { prefix: "/admin", headers: { "Cache-Control": "no-store", "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY" } },
+];
+
+const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+};
+
+function withHeaders(res: Response, headers: Record<string, string>): Response {
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(headers)) out.headers.set(k, v);
+  return out;
+}
+
+async function serveStatic(request: Request, env: Env, url: URL): Promise<Response> {
+  const { pathname } = url;
+  const app = SUB_APPS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
+  if (!app) return env.ASSETS.fetch(request); // Compose app: SPA fallback is handled by the platform.
+
+  // "/classic" -> "/classic/" so relative URLs inside the sub-app resolve against its folder.
+  if (pathname === app.prefix) {
+    return new Response(null, { status: 308, headers: { Location: app.prefix + "/" + url.search, ...SECURITY_HEADERS } });
+  }
+  const last = pathname.slice(pathname.lastIndexOf("/") + 1);
+  const isFile = /\.[a-z0-9]+$/i.test(last);
+  const headers = { ...SECURITY_HEADERS, ...app.headers };
+  if (isFile) return withHeaders(await env.ASSETS.fetch(request), headers);
+  // Any other path inside the sub-app is a client-side route: serve its index.html.
+  const index = new Request(new URL(app.prefix + "/", url).toString(), { method: request.method, headers: request.headers });
+  const res = await env.ASSETS.fetch(index);
+  return withHeaders(res, headers);
+}
+
 /* ------------------------------------------------------------------ fetch */
 
 export default {
@@ -205,10 +251,7 @@ export default {
     const { pathname } = url;
     publicOrigin = (env.PUBLIC_ORIGIN ?? "").replace(/\/$/, "");
 
-    if (!pathname.startsWith("/api/")) {
-      // Everything else: static assets with SPA fallback (configured in wrangler.jsonc).
-      return env.ASSETS.fetch(request);
-    }
+    if (!pathname.startsWith("/api/")) return serveStatic(request, env, url);
 
     if (request.method === "OPTIONS") return preflight(request, pathname);
     const cors = corsHeaders(request, pathname);

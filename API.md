@@ -2,8 +2,8 @@
 
 The XPost Studio Worker serves the editor and a small JSON API under `/api/*`.
 
-- Production: the deployment's own origin (configured as `PUBLIC_ORIGIN` in `wrangler.jsonc`). All paths below are relative to it.
-- Local: `npx wrangler dev --port 8787 --local` (after `npx wrangler d1 migrations apply xpost-studio --local`)
+- Production: https://xpost-studio.pages.dev (Cloudflare Pages; `PUBLIC_ORIGIN` in `wrangler.jsonc`). All paths below are relative to the site origin.
+- Local: `npm run dev` (Worker on :8787, after `npm run db:migrate:local`) or `npm run preview` (production-like Pages emulation on :8788)
 - TypeScript source of truth for every shape below: `src/shared/types.ts`
 
 ## Conventions
@@ -367,6 +367,6 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" "$BASE_URL/api/admin/stats?days=7"
 ## Setup notes
 
 - D1 database `xpost-studio`, bound as `DB`. The schema is in `migrations/`:
-  `npx wrangler d1 migrations apply xpost-studio --remote` (or `--local`).
-- Secret: `npx wrangler secret put ADMIN_TOKEN`. Locally, put `ADMIN_TOKEN=...` in `.dev.vars` (gitignored). Optional secret `STAMP_SECRET` keys the stamp HMAC; without it, `ADMIN_TOKEN` is used. Changing the key invalidates `stampValid` for older stamps, but they can still be looked up.
+  `npm run db:migrate:remote` (or `npm run db:migrate:local`).
+- Secret: `npx wrangler pages secret put ADMIN_TOKEN --project-name xpost-studio`. Locally, put `ADMIN_TOKEN=...` in `.dev.vars` (gitignored). Optional secret `STAMP_SECRET` keys the stamp HMAC; without it, `ADMIN_TOKEN` is used. Changing the key invalidates `stampValid` for older stamps, but they can still be looked up.
 - **Color hints:** "auto color" is computed on the client. The Worker does not decode images (no wasm decoder). The Compose/Skia client already has the decoded avatar and media bitmaps and can sample a downscaled copy cheaply. Article images carry X's own `palette` when available.

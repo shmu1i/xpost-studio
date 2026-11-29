@@ -5,13 +5,21 @@
   "type": "module",
   "scripts": {
     "predev": "node -e \"require('fs').mkdirSync('dist',{recursive:true})\"",
-    "dev": "concurrently -k -n worker,vite -c blue,magenta \"wrangler dev --port 8787 --local\" \"vite\"",
-    "build": "tsc -b && vite build",
-    "preview": "npm run build && wrangler dev --port 8787",
+    "dev": "concurrently -k -n worker,vite -c blue,magenta \"wrangler dev -c wrangler.dev.jsonc --port 8787 --local\" \"vite\"",
+    "dev:compose": "cd compose-app && ./gradlew :composeApp:wasmJsBrowserDevelopmentRun --continuous",
+    "build": "node scripts/build.mjs",
+    "build:classic": "vite build",
     "typecheck": "tsc -b",
-    "deploy": "npm run build && wrangler deploy",
-    "cf-typegen": "wrangler types src/worker/worker-configuration.d.ts",
-    "test:e2e": "node scripts/e2e.mjs"
+    "preview": "npm run build && npm run preview:pages",
+    "preview:pages": "wrangler pages dev --port 8788 --persist-to .wrangler/state",
+    "deploy": "npm run build && npm run deploy:pages",
+    "deploy:pages": "wrangler pages deploy --branch main --commit-dirty=true",
+    "deploy:preview": "npm run build && wrangler pages deploy --branch preview --commit-dirty=true",
+    "db:migrate:local": "wrangler d1 migrations apply xpost-studio --local -c wrangler.dev.jsonc",
+    "db:migrate:remote": "wrangler d1 migrations apply xpost-studio --remote",
+    "cf-typegen": "wrangler types -c wrangler.dev.jsonc src/worker/worker-configuration.d.ts",
+    "test:e2e": "node scripts/e2e.mjs",
+    "test:admin": "node scripts/admin-e2e.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

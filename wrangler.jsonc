@@ -1,18 +1,15 @@
+// PRODUCTION config: Cloudflare Pages project "xpost-studio" (direct upload, advanced mode).
+// `npm run deploy` builds dist/ (static site + _worker.js + _routes.json + _headers, see
+// scripts/build.mjs) and runs `wrangler pages deploy`. Pages only reads a wrangler config from the
+// project root, so local Workers-mode development uses wrangler.dev.jsonc instead.
+// Secrets (not in this file): `npx wrangler pages secret put ADMIN_TOKEN|STAMP_SECRET --project-name xpost-studio`.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "xpost-studio",
-  "main": "src/worker/index.ts",
+  "pages_build_output_dir": "./dist",
   "compatibility_date": "2026-11-27",
   "compatibility_flags": ["nodejs_compat"],
-  "assets": {
-    "directory": "./dist",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    // Only /api/* reaches the Worker; everything else is served from dist/ with SPA fallback.
-    "run_worker_first": ["/api/*"]
-  },
-  // Export fingerprint log. Schema: migrations/ (wrangler d1 migrations apply xpost-studio [--local|--remote]).
-  // Secret: ADMIN_TOKEN (wrangler secret put ADMIN_TOKEN) protects /api/admin/*.
+  // Export fingerprint log. Schema: migrations/ (npm run db:migrate:remote).
   "d1_databases": [
     {
       "binding": "DB",
@@ -21,10 +18,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Public origin of this deployment (used for the CORS allowlist of /api/exports and /api/admin/*).
-  "vars": { "PUBLIC_ORIGIN": "https://xpost-studio.pages.dev" },
-  "observability": {
-    "enabled": true,
-    "head_sampling_rate": 1
-  }
+  // Public origin of the deployment: the CORS allowlist of /api/exports and /api/admin/*.
+  "vars": { "PUBLIC_ORIGIN": "https://xpost-studio.pages.dev" }
 }
