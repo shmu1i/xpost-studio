@@ -116,6 +116,7 @@ Headers: `X-Cache: HIT|MISS`, `X-Source`, `Cache-Control: public, max-age=600`. 
 | `replyingTo` | `{ handle: string \| null, statusId: string \| null } \| null` | |
 | `communityNote` | `string \| null` | |
 | `article` | `Article \| null` | X Article (long-form post). |
+| `sensitive` | `boolean` | X flags the media as sensitive (X shows it blurred behind a warning). Consider blurring or asking before export. |
 | `source` | `"fxtwitter" \| "vxtwitter" \| "syndication"` | Where this post's data came from. |
 | `truncated` | `boolean` | This post's text is definitely incomplete. |
 | `possiblyTruncated` | `boolean` | This post's text may be incomplete. |
@@ -149,6 +150,7 @@ Reading the quote chain on a post: `quote != null` means it is loaded. `quote ==
 | `width`, `height` | `number \| null` | Size of the original media. For videos, this is the source video. The thumbnail has the same aspect ratio but can be smaller (e.g. `ext_tw_video_thumb` tops out at 720x1280 for a 2160x3840 video). |
 | `aspectRatio` | `number \| null` | `width / height`, 4 decimals. |
 | `videoUrl` | `string \| null` | mp4 for video and gif, `null` for photos. Not served by `/api/media`. |
+| `altText` | `string \| null` | The author's image description, when given. |
 | `durationMs` | `number \| null` | Videos only. `null` for photos and gifs (gifs loop) or when unknown. Use it for a play badge and duration label. |
 
 ### `Poll`, `LinkCard`

@@ -40,6 +40,8 @@ export interface MediaItem {
   videoUrl?: string | null;
   /** Video duration in ms. Null for photos, gifs (they loop), and when unknown. */
   durationMs?: number | null;
+  /** The author's description of the image (alt text), or null. Optional in TS; always sent. */
+  altText?: string | null;
 }
 
 export interface PollChoice {
@@ -184,6 +186,8 @@ export interface Post {
   quoteUnavailableReason?: string | null;
   /** X Article (long-form post) attached to this post, or null. Optional in TS; always sent. */
   article?: Article | null;
+  /** The author or X flagged the media as sensitive (X blurs it behind a warning). Optional in TS; always sent. */
+  sensitive?: boolean;
   /** Where this post's data came from. Optional in TS; always sent. */
   source?: PostSource;
   /** This post's text is definitely incomplete. Optional in TS; always sent. */

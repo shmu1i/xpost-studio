@@ -163,6 +163,7 @@ function fxMedia(t: Json): MediaItem[] {
       aspectRatio: ratio(w, h),
       videoUrl: type === "photo" ? null : str(m.url),
       durationMs: type === "video" && dur != null && dur > 0 ? Math.round(dur * 1000) : null,
+      altText: str(m.altText) || null,
     });
   }
   return out;
@@ -302,6 +303,7 @@ export function fxPost(t: Json, depth = 0): Post {
     quotedId,
     quoteUnavailableReason: quoteDead ? tombstoneReason(rawQuote) : null,
     article,
+    sensitive: t.possibly_sensitive === true,
     ...POST_DEFAULTS,
   };
 }
@@ -352,6 +354,7 @@ function vxMedia(t: Json): MediaItem[] {
       aspectRatio: ratio(w, h),
       videoUrl: type === "photo" ? null : str(m.url),
       durationMs: type === "video" && dur ? dur : null,
+      altText: str(m.altText) || null,
     });
   }
   return out;
@@ -414,6 +417,7 @@ function vxPost(t: Json, depth = 0): Post {
     quotedId,
     quoteUnavailableReason: null,
     article: vxArticle(t),
+    sensitive: t.possibly_sensitive === true,
     ...POST_DEFAULTS,
     source: "vxtwitter",
   };
@@ -483,6 +487,7 @@ function syndMedia(t: Json): MediaItem[] {
       aspectRatio: ratio(w, h),
       videoUrl: mp4 ? str(mp4.url) : null,
       durationMs: type === "video" && dur ? dur : null,
+      altText: str(m.ext_alt_text) || null,
     });
   }
   return out;
@@ -648,6 +653,7 @@ function syndPost(t: Json, depth = 0): Post {
     quotedId,
     quoteUnavailableReason: null,
     article: syndArticle(t),
+    sensitive: t.possibly_sensitive === true,
     ...POST_DEFAULTS,
     source: "syndication",
   };

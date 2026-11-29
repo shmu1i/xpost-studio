@@ -449,6 +449,10 @@ groups.api = async () => {
   check("poll with two identical labels keeps both choices (fx merges them)", yo.body.post?.poll?.choices.length === 2 && yo.body.post.poll.totalVotes > 300, JSON.stringify(yo.body.post?.poll));
   const artCard = await t(`/api/tweet/2115083713512091917`);
   check("article post has no generic 'X' link card", !!artCard.body.post?.article && artCard.body.post.card === null, JSON.stringify(artCard.body.post?.card));
+  const nsfw = await t(`/api/tweet/2120548437145919710`);
+  check("sensitive media is flagged (post.sensitive)", nsfw.body.post?.sensitive === true, String(nsfw.body.post?.sensitive));
+  const alt = await t(`/api/tweet/2125681297859166579`);
+  check("photo alt text is passed through", /Cassini/.test(alt.body.post?.media[0]?.altText ?? ""), alt.body.post?.media[0]?.altText?.slice(0, 40));
   const ctype = await t(`/api/exports`, { method: "POST", headers: { "Content-Type": "text/plain; x=application/json" }, body: "{}" });
   check("exports: MIME essence must be application/json", ctype.r.status === 415, String(ctype.r.status));
 };
