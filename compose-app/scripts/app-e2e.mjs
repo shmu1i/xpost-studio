@@ -183,6 +183,31 @@ try {
     }
   }
 
+  if (want("taps")) {
+    // A first-time user: copy a link, tap "Paste link", tap "Save" — two taps, no reading.
+    const { ctx, page: p3 } = await openApp(browser, "/");
+    await waitXps(p3, "appReadyMs");
+    await p3.evaluate(() => navigator.clipboard.writeText("https://x.com/jack/status/20"));
+    await p3.waitForTimeout(500);
+    await p3.touchscreen.tap(195, 352);
+    await waitPost(p3, "20");
+    await shot(p3, "taps-after-paste");
+    const dl = p3.waitForEvent("download", { timeout: 60_000 }).catch(() => null);
+    await p3.touchscreen.tap(333, 804);
+    const d = await dl;
+    if (d) await d.saveAs(join(OUT, "taps-" + d.suggestedFilename()));
+    check("taps", "paste + save in two taps", !!d, d?.suggestedFilename());
+    // Native <input> overlay: typing a link and pressing Enter.
+    await cmd(p3, "home"); await p3.waitForTimeout(500);
+    await p3.touchscreen.tap(150, 275);
+    await p3.keyboard.type("x.com/kann_news/status/2127055083405779211");
+    const focused = await p3.evaluate(() => document.activeElement?.className);
+    await p3.keyboard.press("Enter");
+    await waitPost(p3, "2127055083405779211");
+    check("taps", "typing into the native input + Enter opens the post", focused === "xps-input", focused);
+    await ctx.close();
+  }
+
   if (want("share")) {
     const { ctx, page: p2 } = await openApp(browser, "/share?title=&text=" + encodeURIComponent("look at this https://x.com/jack/status/20?s=46") + "&url=");
     await waitPost(p2, "20");

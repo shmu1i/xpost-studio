@@ -5,7 +5,7 @@
 //   sheet <id>          auto-style contact sheet: exports many posts at 1x and tiles them
 // Output: $OUT (default ./test-output/app). Results are printed as JSON.
 import { chromium } from "playwright-core";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -113,6 +113,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         await waitPost(page, pid);
         if (variation) { await cmd(page, `variation:${variation}`); await page.waitForTimeout(400); }
         results[id] = await exportOnce(page, "png", Number(process.env.SCALE ?? 1));
+        if (variation) results[id].files = results[id].files.map((f) => { const g = f.replace(/\.png$/, `-v${variation}.png`); renameSync(f, g); return g; });
+        if (variation) await cmd(page, "variation:0");
         console.log(id, results[id].width, results[id].height, results[id].timings?.total);
       }
       await ctx.close();

@@ -144,8 +144,12 @@ object AutoStyle {
             Mood.Vivid -> listOf(
                 lch(0.72f, 0.12f, hue), lch(0.62f, 0.16f, h(1)), lch(0.78f, 0.12f, h(2)), lch(0.55f, 0.15f, h(3)), lch(0.84f, 0.08f, hue + 15f),
             )
-            Mood.Dark -> listOf(
+            // Glowing accents only where the pattern is light on a dark sky (aurora, stars, grain glow);
+            // shape patterns (waves, blobs, tiles) stay in quiet low-chroma darks so they never shout.
+            Mood.Dark -> if (wall.category in setOf("Aurora", "Night", "Grain")) listOf(
                 lch(0.17f, 0.03f, hue), lch(0.26f, 0.06f, h(1)), lch(0.62f, 0.15f, h(1)), lch(0.7f, 0.13f, h(2)), lch(0.55f, 0.14f, h(3)),
+            ) else listOf(
+                lch(0.17f, 0.03f, hue), lch(0.22f, 0.045f, h(1)), lch(0.27f, 0.06f, h(2)), lch(0.32f, 0.07f, h(3)), lch(0.37f, 0.075f, hue + 15f),
             )
         }
         return WallPalette(colors, dark = mood == Mood.Dark)
