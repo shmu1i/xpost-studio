@@ -423,6 +423,9 @@ groups.api = async () => {
   check("quote of an unavailable post keeps quotedId + reason (fx v2 tombstone)", tomb.body.post?.quotedId === "1552999455422664704" && !!tomb.body.post.quoteUnavailableReason && !tomb.body.post.quote, JSON.stringify({ q: tomb.body.post?.quotedId, r: tomb.body.post?.quoteUnavailableReason }));
   const rt = await t(`/api/tweet/1828570470222045294?force=vxtwitter`);
   check("vx fallback unwraps a retweet id to the original post", rt.body.post?.id === "1828569456231993456" && !/^RT @/.test(rt.body.post.text), `${rt.body.post?.id} ${rt.body.post?.text.slice(0, 40)}`);
+  check("vx retweet keeps who reposted it", rt.body.post?.repostedBy?.handle === "pdxdylan", JSON.stringify(rt.body.post?.repostedBy));
+  const rtFx = await t(`/api/tweet/946725057384108033`);
+  check("fx retweet id -> original post + repostedBy", rtFx.body.post?.id === "946140500620468224" && rtFx.body.post.repostedBy?.handle === "realDonaldTrump", JSON.stringify({ id: rtFx.body.post?.id, by: rtFx.body.post?.repostedBy }));
   const reply = await t(`/api/tweet/1916062489868980597`);
   check("fx reply hides the auto-inserted @mention prefix", reply.body.post?.text.startsWith("Hola") && reply.body.post.replyingTo?.handle === "peludo15habbo", reply.body.post?.text.slice(0, 40));
   const replyVx = await t(`/api/tweet/1916062489868980597?force=vxtwitter`);

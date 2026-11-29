@@ -116,6 +116,7 @@ Headers: `X-Cache: HIT|MISS`, `X-Source`, `Cache-Control: public, max-age=600`. 
 | `replyingTo` | `{ handle: string \| null, statusId: string \| null } \| null` | |
 | `communityNote` | `string \| null` | |
 | `article` | `Article \| null` | X Article (long-form post). |
+| `repostedBy` | `Author \| null` | The link was a repost (retweet) id: `post` is the original (a different `id`) and this is who reposted it (`verified` is always `"none"`). Show "<name> reposted" like X. Null otherwise, and always null after a fallback to syndication. |
 | `sensitive` | `boolean` | X flags the media as sensitive (X shows it blurred behind a warning). Consider blurring or asking before export. |
 | `source` | `"fxtwitter" \| "vxtwitter" \| "syndication"` | Where this post's data came from. |
 | `truncated` | `boolean` | This post's text is definitely incomplete. |

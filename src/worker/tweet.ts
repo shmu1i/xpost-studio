@@ -304,6 +304,9 @@ export function fxPost(t: Json, depth = 0): Post {
     quoteUnavailableReason: quoteDead ? tombstoneReason(rawQuote) : null,
     article,
     sensitive: t.possibly_sensitive === true,
+    repostedBy: isObj(t.reposted_by)
+      ? { name: str(t.reposted_by.name) ?? "", handle: str(t.reposted_by.screen_name) ?? "", avatar: upscaleAvatar(str(t.reposted_by.avatar_url)), verified: "none" }
+      : null,
     ...POST_DEFAULTS,
   };
 }
@@ -374,7 +377,10 @@ function vxArticle(t: Json): Article | null {
 
 function vxPost(t: Json, depth = 0): Post {
   // A retweet's own id: vx returns the wrapper ("RT @x: …" cut short, the retweeter's 0 metrics); the original is in `retweet`.
-  if (isObj(t.retweet) && t.retweet.tweetID) return vxPost(t.retweet, depth);
+  if (isObj(t.retweet) && t.retweet.tweetID) {
+    const by = { name: str(t.user_name) ?? "", handle: str(t.user_screen_name) ?? "", avatar: upscaleAvatar(str(t.user_profile_image_url)), verified: "none" as const };
+    return { ...vxPost(t.retweet, depth), repostedBy: by };
+  }
   const quote = depth < 2 && isObj(t.qrt) ? vxPost(t.qrt, depth + 1) : null;
   const quotedId = quote?.id ?? statusIdFromUrl(str(t.qrtURL));
   const text = str(t.text) ?? "";
@@ -418,6 +424,7 @@ function vxPost(t: Json, depth = 0): Post {
     quoteUnavailableReason: null,
     article: vxArticle(t),
     sensitive: t.possibly_sensitive === true,
+    repostedBy: null,
     ...POST_DEFAULTS,
     source: "vxtwitter",
   };
@@ -654,6 +661,7 @@ function syndPost(t: Json, depth = 0): Post {
     quoteUnavailableReason: null,
     article: syndArticle(t),
     sensitive: t.possibly_sensitive === true,
+    repostedBy: null,
     ...POST_DEFAULTS,
     source: "syndication",
   };

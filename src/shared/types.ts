@@ -188,6 +188,11 @@ export interface Post {
   article?: Article | null;
   /** The author or X flagged the media as sensitive (X blurs it behind a warning). Optional in TS; always sent. */
   sensitive?: boolean;
+  /**
+   * Set when the link was a repost (retweet) of this post: who reposted it. `post` is the original
+   * (its id differs from the requested one). Null otherwise, and always null from syndication. Optional in TS; always sent.
+   */
+  repostedBy?: Author | null;
   /** Where this post's data came from. Optional in TS; always sent. */
   source?: PostSource;
   /** This post's text is definitely incomplete. Optional in TS; always sent. */
