@@ -40,20 +40,20 @@ object Themes {
         Theme("lilac", "Lilac") { s ->
             light("lilac", wall("mesh-soft", false, lch(0.94f, 0.03f, 300f), lch(0.85f, 0.08f, 310f), lch(0.88f, 0.07f, 270f), lch(0.86f, 0.08f, 340f), lch(0.92f, 0.04f, 290f)).copy(seed = s + 3), lch(0.5f, 0.15f, 300f), hue = 300f)
         },
-        Theme("mint", "Mint") { s ->
-            light("mint", wall("geo-dots", false, lch(0.95f, 0.03f, 165f), lch(0.82f, 0.08f, 160f), lch(0.85f, 0.07f, 185f), lch(0.88f, 0.05f, 140f), lch(0.9f, 0.04f, 170f)).copy(seed = s), lch(0.48f, 0.1f, 170f), hue = 165f)
+        Theme("sage", "Sage") { s ->
+            light("sage", wall("geo-dots", false, lch(0.95f, 0.03f, 165f), lch(0.82f, 0.08f, 160f), lch(0.85f, 0.07f, 185f), lch(0.88f, 0.05f, 140f), lch(0.9f, 0.04f, 170f)).copy(seed = s), lch(0.48f, 0.1f, 170f), hue = 165f)
         },
         Theme("snow", "Snow") { _ ->
             light("snow", Backdrop.Gradient(listOf(lch(0.97f, 0.006f, 250f), lch(0.93f, 0.012f, 250f)), 90f), lch(0.5f, 0.13f, 250f), grain = 0.08f, shadow = 0.4f)
         },
-        Theme("midnight", "Midnight") { s ->
-            dark("midnight", wall("night-stars", true, lch(0.15f, 0.04f, 265f), lch(0.24f, 0.06f, 280f), lch(0.55f, 0.12f, 285f), lch(0.6f, 0.12f, 240f), lch(0.5f, 0.12f, 310f)).copy(seed = s), lch(0.75f, 0.11f, 250f), lch(0.19f, 0.025f, 265f))
+        Theme("nightfall", "Nightfall") { s ->
+            dark("nightfall", wall("night-stars", true, lch(0.15f, 0.04f, 265f), lch(0.24f, 0.06f, 280f), lch(0.55f, 0.12f, 285f), lch(0.6f, 0.12f, 240f), lch(0.5f, 0.12f, 310f)).copy(seed = s), lch(0.75f, 0.11f, 250f), lch(0.19f, 0.025f, 265f))
         },
         Theme("aurora", "Aurora") { s ->
             glass("aurora", wall("aurora-night", true, lch(0.14f, 0.03f, 230f), lch(0.2f, 0.05f, 250f), lch(0.66f, 0.15f, 160f), lch(0.62f, 0.14f, 200f), lch(0.55f, 0.15f, 300f)).copy(seed = s), lch(0.8f, 0.1f, 170f))
         },
-        Theme("ember", "Ember") { s ->
-            dark("ember", wall("grain-dusk", true, lch(0.2f, 0.05f, 20f), lch(0.32f, 0.1f, 35f), lch(0.45f, 0.13f, 50f), lch(0.5f, 0.12f, 10f), lch(0.4f, 0.1f, 340f)).copy(seed = s), lch(0.78f, 0.12f, 55f), lch(0.18f, 0.02f, 30f), grain = 0.4f)
+        Theme("cinder", "Cinder") { s ->
+            dark("cinder", wall("grain-dusk", true, lch(0.2f, 0.05f, 20f), lch(0.32f, 0.1f, 35f), lch(0.45f, 0.13f, 50f), lch(0.5f, 0.12f, 10f), lch(0.4f, 0.1f, 340f)).copy(seed = s), lch(0.78f, 0.12f, 55f), lch(0.18f, 0.02f, 30f), grain = 0.4f)
         },
         Theme("graphite", "Graphite") { s ->
             dark("graphite", wall("waves-tide", true, lch(0.2f, 0.01f, 250f), lch(0.24f, 0.012f, 250f), lch(0.28f, 0.014f, 250f), lch(0.32f, 0.016f, 250f), lch(0.36f, 0.018f, 250f)).copy(seed = s), lch(0.78f, 0.09f, 230f), lch(0.16f, 0.01f, 250f), grain = 0.16f, vignette = 0.3f)
@@ -67,5 +67,5 @@ object Themes {
     fun get(id: String): Theme? = byId[id]
 
     /** Themes shown in the one-row strip on the main screen (after "Auto"). */
-    val quick: List<String> = listOf("lagoon", "peach", "paper", "midnight", "aurora", "dune", "ink")
+    val quick: List<String> = listOf("lagoon", "peach", "paper", "nightfall", "aurora", "dune", "ink")
 }

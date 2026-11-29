@@ -71,7 +71,7 @@ try {
     await waitPost(page, POSTS.photos);
     const base = await exportOnce(page, "png", 1);
     const variants = {
-      themeMidnight: { theme: "midnight" }, themePaper: { theme: "paper" }, wallpaperAurora: { wallpaper: "aurora-night" }, wallpaperWaves: { wallpaper: "waves-dune" },
+      themeNightfall: { theme: "nightfall" }, themePaper: { theme: "paper" }, wallpaperAurora: { wallpaper: "aurora-night" }, wallpaperWaves: { wallpaper: "waves-dune" },
       solid: { solid: 4280295456 }, gradient: { gradient: [4291611852, 4294952660] }, toneDark: { tone: "Dark" }, toneGlass: { theme: "aurora", tone: "Glass" },
       radius0: { radius: 0 }, shadow0: { shadow: 0 }, grain: { grain: 1 }, vignette: { vignette: 1 }, border: { border: 1 },
       fontBig: { fontSize: 26 }, cardWide: { cardWidth: 720 }, padding: { padding: 100 },
