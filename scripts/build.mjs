@@ -102,8 +102,8 @@ writeFileSync(join(DIST, "_routes.json"), JSON.stringify({
   include: ["/api/*", "/classic", "/classic/*", "/admin", "/admin/*"],
   exclude: ["/classic/assets/*", "/admin/wm/*"],
 }, null, 2) + "\n");
-// Workers static assets (local `wrangler dev`) would otherwise serve these files publicly.
-writeFileSync(join(DIST, ".assetsignore"), "_worker.js\n_routes.json\n.assetsignore\n");
+// No .assetsignore: Pages would publish it as a file. Pages never serves _worker.js/_routes.json;
+// only local Workers-mode dev (wrangler.dev.jsonc) can see them, which is harmless.
 
 /* -------------------------------------------------------------- headers */
 step("Headers -> dist/_headers");
