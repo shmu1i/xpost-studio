@@ -5,8 +5,14 @@
 // 2. Copies the distribution (no source maps), gives fonts/emoji and the duplicate skiko.wasm
 //    content-hashed names, and writes the path map into index.html (window.__xpsAssets), with
 //    <link rel=preload> for the base fonts and the Wasm files so they download in parallel.
-// 3. Fills the service worker's build id + precache list and writes the site's _headers rules.
-import { execSync } from "node:child_process";
+//    Fonts are shipped as WOFF2 (Skia reads it; ~26% smaller than brotli'd TTF). The app keeps
+//    asking for the .ttf resource paths; the asset map points them at the .woff2 files. Needs
+//    python3 with fontTools + brotli (cached in build/woff2-cache); without it, or with
+//    XPS_NO_WOFF2=1, the TTFs are shipped as they are.
+// 3. Fills the service worker's build id + precache lists and writes the site's _headers rules.
+//    Hashed names depend only on file content, so unchanged files (skiko's wasm, fonts) keep their
+//    URL across deploys and the service worker keeps them cached.
+import { execFileSync, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
@@ -35,6 +41,28 @@ const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return
 const hash = (buf) => createHash("sha256").update(buf).digest("hex").slice(0, 12);
 const put = (rel, buf) => { const p = join(out, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, buf); };
 
+// TTF -> WOFF2, converted once per distinct font (keyed by content) and cached across builds.
+const woff2Cache = join(root, "build/woff2-cache");
+function woff2All(files) {
+  if (process.env.XPS_NO_WOFF2) return new Map();
+  mkdirSync(woff2Cache, { recursive: true });
+  const jobs = files.map((f) => ({ f, out: join(woff2Cache, `${hash(readFileSync(f))}.woff2`) }));
+  const todo = jobs.filter((j) => !existsSync(j.out));
+  if (todo.length) {
+    const py = "import sys\nfrom fontTools.ttLib import TTFont\na=sys.argv[1:]\nfor i in range(0,len(a),2):\n  f=TTFont(a[i], recalcTimestamp=False); f.flavor='woff2'; f.save(a[i+1]+'.tmp')\n";
+    try {
+      execFileSync("python3", ["-I", "-c", py, ...todo.flatMap((j) => [j.f, j.out])], { stdio: ["ignore", "ignore", "pipe"] });
+      for (const j of todo) writeFileSync(j.out, readFileSync(j.out + ".tmp")), rmSync(j.out + ".tmp");
+    } catch (e) {
+      console.warn(`build-site: WOFF2 conversion unavailable (python3 + fontTools + brotli), shipping TTF fonts: ${String(e.stderr || e.message).trim().split("\n").pop()}`);
+      return new Map();
+    }
+  }
+  return new Map(jobs.map((j) => [j.f, readFileSync(j.out)]));
+}
+const fontFiles = walk(dist).filter((f) => /^composeResources\/[^/]+\/files\/(fonts|emoji)\/[^/]+\.ttf$/.test(relative(dist, f).split("\\").join("/")));
+const woff2 = woff2All(fontFiles);
+
 const assets = {};
 const precache = ["./", "index.html", "bridge.js", "encoder-worker.js", "composeApp.js", "originWasmComposeApp.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 let skikoHashed = null;
@@ -42,10 +70,11 @@ let skikoHashed = null;
 for (const file of walk(dist)) {
   const rel = relative(dist, file).split("\\").join("/");
   if (rel.endsWith(".map") || rel === "_headers" || rel.endsWith(".LICENSE.txt")) continue;
-  const buf = readFileSync(file);
   const m = /^composeResources\/[^/]+\/files\/(fonts|emoji)\/([^/]+)$/.exec(rel);
+  const buf = (m && woff2.get(file)) || readFileSync(file);
   if (m) {
-    const name = `${m[1]}/${basename(m[2], extname(m[2]))}.${hash(buf)}${extname(m[2])}`;
+    const ext = woff2.has(file) ? ".woff2" : extname(m[2]);
+    const name = `${m[1]}/${basename(m[2], extname(m[2]))}.${hash(buf)}${ext}`;
     put(name, buf);
     assets[rel] = name;
     continue;
@@ -74,9 +103,11 @@ if (existsSync(join(wm, "xps-watermark.mjs"))) {
 
 const wasm = readdirSync(out).filter((n) => /^[0-9a-f]{16,}\.wasm$/.test(n));
 const baseFonts = ["inter_regular", "inter_bold", "noto_sans_hebrew_regular", "noto_sans_hebrew_bold"].map((f) => Object.entries(assets).find(([k]) => k.endsWith(`/fonts/${f}.ttf`))?.[1]).filter(Boolean);
-precache.push(...wasm, ...baseFonts);
+// Content-hashed files go to the service worker's long-lived cache; the rest to a per-build one.
+const precacheHashed = [...wasm, ...baseFonts];
 const emoji0 = Object.entries(assets).find(([k]) => k.endsWith("/emoji/emoji_0.ttf"))?.[1];
-if (emoji0) precache.push(emoji0);
+if (emoji0) precacheHashed.push(emoji0);
+const allHashed = [...new Set([...wasm, ...Object.values(assets), ...(skikoHashed ? [skikoHashed] : [])])].sort();
 if (existsSync(join(out, "wm/xps-watermark.mjs"))) precache.push(...walk(join(out, "wm")).map((f) => relative(out, f).split("\\").join("/")));
 
 // index.html: asset map + preloads.
@@ -87,10 +118,11 @@ const inject = [
 const indexPath = join(out, "index.html");
 writeFileSync(indexPath, readFileSync(indexPath, "utf8").replace("<!--XPS:PRELOAD-->", inject));
 
-// Service worker: build id = hash of everything precached.
-const build = hash(Buffer.from(precache.map((p) => (p === "./" ? "" : p) + ":" + (existsSync(join(out, p)) && p !== "./" ? hash(readFileSync(join(out, p))) : "")).join("|")));
+// Service worker: build id = hash of everything precached (hashed names already encode content).
+const build = hash(Buffer.from([...precache, ...precacheHashed].map((p) => (p === "./" ? "" : p) + ":" + (existsSync(join(out, p)) && p !== "./" ? hash(readFileSync(join(out, p))) : "")).join("|")));
 const swPath = join(out, "sw.js");
-writeFileSync(swPath, readFileSync(swPath, "utf8").replace("__XPS_BUILD__", build).replace("__XPS_PRECACHE__", JSON.stringify(precache)));
+writeFileSync(swPath, readFileSync(swPath, "utf8").replace("__XPS_BUILD__", build).replace("__XPS_PRECACHE__", JSON.stringify(precache))
+  .replace("__XPS_PRECACHE_HASHED__", JSON.stringify(precacheHashed)).replace("__XPS_HASHED__", JSON.stringify(allHashed)));
 
 writeFileSync(join(out, "_headers"), [
   "# Compose app (generated by compose-app/scripts/build-site.mjs)",
