@@ -83,6 +83,7 @@ A `404` body is `{ ok: false, error, status: 404, reason }`, with `error` alread
 | `private` | Protected account | This post is from a private account. X only shows it to people the author approved. |
 | `deleted` | X says it was deleted | This post was deleted by its author. |
 | `suspended` | The author's account is suspended | This post is from a suspended account, so X no longer shows it. |
+| `deactivated` | The author's account no longer exists | This post is from an account that no longer exists. |
 | `blocked` | The author limited who can see it | The author has limited who can see this post, so it can't be loaded. |
 | `withheld` | Withheld in some countries | This post is withheld in some countries, so X doesn't show it here. |
 | `age_restricted` | Hidden from logged-out viewers | X only shows this post to signed-in adults (age-restricted content), so it can't be loaded. |

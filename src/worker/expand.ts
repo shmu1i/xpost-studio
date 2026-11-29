@@ -221,7 +221,9 @@ export class Expander {
       }
       if (r?.kind === "missing") {
         parent.quote = null;
-        parent.quoteUnavailableReason = parent.quoteUnavailableReason ?? UNAVAILABLE_MESSAGES[r.reason];
+        // fx's quote tombstones say "unavailable" even for private or suspended posts: a specific reason wins.
+        const specific = r.reason !== "unavailable" && r.reason !== "not_found";
+        parent.quoteUnavailableReason = specific || !parent.quoteUnavailableReason ? UNAVAILABLE_MESSAGES[r.reason] : parent.quoteUnavailableReason;
         break;
       }
       // transient error

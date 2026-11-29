@@ -63,6 +63,7 @@ export const UNAVAILABLE_MESSAGES: Record<UnavailableReason, string> = {
   private: "This post is from a private account. X only shows it to people the author approved.",
   deleted: "This post was deleted by its author.",
   suspended: "This post is from a suspended account, so X no longer shows it.",
+  deactivated: "This post is from an account that no longer exists.",
   blocked: "The author has limited who can see this post, so it can't be loaded.",
   withheld: "This post is withheld in some countries, so X doesn't show it here.",
   age_restricted: "X only shows this post to signed-in adults (age-restricted content), so it can't be loaded.",
@@ -72,19 +73,20 @@ export const UNAVAILABLE_MESSAGES: Record<UnavailableReason, string> = {
 
 /** Specific reasons beat the vague ones when several sources disagree. */
 const REASON_RANK: Record<UnavailableReason, number> = {
-  private: 5, suspended: 5, deleted: 5, blocked: 5, withheld: 5, age_restricted: 4, unavailable: 2, not_found: 1,
+  private: 5, suspended: 5, deactivated: 5, deleted: 5, blocked: 5, withheld: 5, age_restricted: 4, unavailable: 2, not_found: 1,
 };
 export const betterReason = (a: UnavailableReason | null, b: UnavailableReason | null): UnavailableReason | null =>
   !a ? b : !b ? a : REASON_RANK[b] > REASON_RANK[a] ? b : a;
 
 /** A reason that settles it: the fallbacks (which read the same X data) cannot do better. */
-const DEFINITIVE = new Set<UnavailableReason>(["private", "suspended", "deleted", "blocked", "withheld"]);
+const DEFINITIVE = new Set<UnavailableReason>(["private", "suspended", "deactivated", "deleted", "blocked", "withheld"]);
 
 /** Map a tombstone `reason` (fx) or tombstone text (X) to a reason. */
 export function reasonFrom(fxReason: unknown, text?: string | null): UnavailableReason {
   if (fxReason === "private" || fxReason === "deleted" || fxReason === "suspended" || fxReason === "blocked") return fxReason;
   const t = (text ?? "").toLowerCase();
   if (/suspended/.test(t)) return "suspended";
+  if (/no longer exists|deactivated/.test(t)) return "deactivated";
   if (/limits who can view|protected|approved followers/.test(t)) return "private";
   if (/withheld/.test(t)) return "withheld";
   if (/deleted|doesn.t exist|does not exist/.test(t)) return "deleted";
@@ -223,6 +225,19 @@ function fxCard(t: Json): LinkCard | null {
 export const isTombstone = (t: unknown): boolean => isObj(t) && t.type === "tombstone";
 export const tombstoneReason = (t: Json): string => UNAVAILABLE_MESSAGES[reasonFrom(t.reason, str(t.message))];
 
+function fxTrailingStatusId(raw: Json): string | null {
+  const end = num(arr(raw.display_text_range)[1]);
+  if (end == null) return null;
+  for (const f of arr(raw.facets).filter(isObj)) {
+    const start = num(arr(f.indices)[0]);
+    if (f.type === "url" && start != null && start >= end) {
+      const id = statusIdFromUrl(str(f.replacement));
+      if (id) return id;
+    }
+  }
+  return null;
+}
+
 /** Map an fxtwitter status object (API v1 `tweet` or v2 `status`; both shapes are handled) into a Post. */
 export function fxPost(t: Json, depth = 0): Post {
   const author = isObj(t.author) ? t.author : {};
@@ -230,8 +245,10 @@ export function fxPost(t: Json, depth = 0): Post {
   const rawQuote = isObj(t.quote) ? t.quote : null;
   const quoteDead = rawQuote && isTombstone(rawQuote);
   const quote = depth < 2 && rawQuote && !quoteDead ? fxPost(rawQuote, depth + 1) : null;
-  const quotedId = rawQuote && rawQuote.id != null ? String(rawQuote.id) : null;
   const isLong = t.is_note_tweet === true;
+  // A quote of a DELETED post comes with no quote object at all, only X's permalink after the
+  // displayed text (display_text_range). Keep its id so the quote shows as unavailable instead of a bare link.
+  const quotedId = rawQuote && rawQuote.id != null ? String(rawQuote.id) : !rawQuote && raw ? fxTrailingStatusId(raw) : null;
   const article = normalizeFxArticle(t.article);
   let text: { segments: Post["segments"]; text: string };
   if (raw && typeof raw.text === "string") {
@@ -278,7 +295,8 @@ export function fxPost(t: Json, depth = 0): Post {
     media: fxMedia(t),
     quote,
     poll: fxPoll(t),
-    card: fxCard(t),
+    // An article post can also carry a generic "X. It's what's happening" card for the article link.
+    card: article ? null : fxCard(t),
     replyingTo: replyHandle || replyStatus ? { handle: replyHandle, statusId: replyStatus } : null,
     communityNote: cn,
     quotedId,
@@ -701,6 +719,17 @@ function finish(r: Omit<ResolvedTweet, "articleTruncated">): ResolvedTweet {
  */
 export type NotFound = { notFound: true; errors: string[]; reason: UnavailableReason };
 
+/**
+ * fx keys poll choices by label, so two choices with the same label ("Yo" / "Yo") merge into one
+ * with the wrong total (1605642669765677056). Syndication keeps them by position: prefer it then.
+ */
+function withSyndPoll(post: Post, synd: Json): Post {
+  if (!post.poll) return post;
+  const { poll } = syndCardAndPoll(synd);
+  if (!poll || poll.choices.length <= post.poll.choices.length) return post;
+  return { ...post, poll: { ...poll, status: post.poll.status ?? poll.status } };
+}
+
 /** Id of the newest edit when `id` is an older version of an edited post (syndication edit_control), else null. */
 function newerVersion(id: string, synd: Json): string | null {
   const ec = isObj(synd.edit_control) ? synd.edit_control : null;
@@ -746,6 +775,7 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
       try {
         const synd = (await syndCheck) ?? (syndCheck ? null : await fetchSyndRaw(id));
         if (synd) latestVersionId = newerVersion(id, synd);
+        if (synd) finalPost = withSyndPoll(finalPost, synd);
         if (synd && "note_tweet" in synd) {
           warnings.push("X reports this as a long post but fxtwitter returned short text; cross-checked with vxtwitter.");
           try {
@@ -767,7 +797,10 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
       }
     } else if (syndCheck) {
       const synd = await syndCheck;
-      if (synd) latestVersionId = newerVersion(id, synd);
+      if (synd) {
+        latestVersionId = newerVersion(id, synd);
+        finalPost = withSyndPoll(finalPost, synd);
+      }
     }
     if (latestVersionId) warnings.push(`This post was edited and this is an older version. The latest version is https://x.com/i/status/${latestVersionId}`);
     return { ...finish({ ok: true, source, truncated: false, possiblyTruncated, warnings, fetchedAt: Date.now(), post: finalPost }), latestVersionId };

@@ -251,13 +251,14 @@ export interface TweetResponse {
  * - `private`: protected account, only approved followers can see it
  * - `deleted`: X says the post was deleted
  * - `suspended`: the author's account is suspended
+ * - `deactivated`: the author's account no longer exists
  * - `blocked`: the author blocked the viewer X's data comes from
  * - `withheld`: withheld in some countries (legal request)
  * - `age_restricted`: X hides it from logged-out viewers (sensitive / adult content)
  * - `not_found`: no source knows this id (deleted, or the link is wrong)
  * - `unavailable`: X hides it without saying why
  */
-export type UnavailableReason = "private" | "deleted" | "suspended" | "blocked" | "withheld" | "age_restricted" | "not_found" | "unavailable";
+export type UnavailableReason = "private" | "deleted" | "suspended" | "deactivated" | "blocked" | "withheld" | "age_restricted" | "not_found" | "unavailable";
 
 export interface TweetError {
   ok: false;

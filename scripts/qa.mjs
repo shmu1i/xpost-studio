@@ -439,6 +439,16 @@ groups.api = async () => {
   check("article link is hidden when the article is attached", !!art.body.post?.article && !/\/i\/article\//.test(art.body.post.text), art.body.post?.text);
   const many = await t(`/api/tweet/2125684288146563315`);
   check("posts with more than 4 media keep them all (X allows more now)", many.body.post?.media.length === 11, String(many.body.post?.media.length));
+  const gone = await t(`/api/tweet/2126348194682708063`);
+  check("post of a deleted account -> reason=deactivated", gone.body.reason === "deactivated", JSON.stringify(gone.body));
+  const qPriv = await t(`/api/tweet/749264383990194176`);
+  check("quote of a private post says so (fx tombstones only say 'unavailable')", /private account/.test(qPriv.body.post?.quoteUnavailableReason ?? ""), qPriv.body.post?.quoteUnavailableReason);
+  const qDel = await t(`/api/tweet/937297341266190336`);
+  check("quote of a deleted post: placeholder instead of a bare link", qDel.body.post?.quotedId === "936415283224465410" && /deleted/.test(qDel.body.post.quoteUnavailableReason ?? "") && !/x\.com\/dbongino/.test(qDel.body.post.text), JSON.stringify({ t: qDel.body.post?.text, r: qDel.body.post?.quoteUnavailableReason }));
+  const yo = await t(`/api/tweet/1605642669765677056`);
+  check("poll with two identical labels keeps both choices (fx merges them)", yo.body.post?.poll?.choices.length === 2 && yo.body.post.poll.totalVotes > 300, JSON.stringify(yo.body.post?.poll));
+  const artCard = await t(`/api/tweet/2115083713512091917`);
+  check("article post has no generic 'X' link card", !!artCard.body.post?.article && artCard.body.post.card === null, JSON.stringify(artCard.body.post?.card));
   const ctype = await t(`/api/exports`, { method: "POST", headers: { "Content-Type": "text/plain; x=application/json" }, body: "{}" });
   check("exports: MIME essence must be application/json", ctype.r.status === 415, String(ctype.r.status));
 };
