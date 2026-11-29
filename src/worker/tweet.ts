@@ -190,7 +190,8 @@ function fxExternalCard(t: Json): LinkCard | null {
   const media = isObj(t.media) ? t.media : null;
   const ext = media && isObj(media.external) ? media.external : null;
   const embed = ext ? str(ext.url) : null;
-  if (!embed) return null;
+  // X shows no link preview on a post that has its own photos or videos.
+  if (!embed || arr(media?.all).length > 0) return null;
   const raw = isObj(t.raw_text) ? t.raw_text : null;
   const facet = arr(raw?.facets)
     .filter(isObj)
@@ -734,7 +735,12 @@ export type NotFound = { notFound: true; errors: string[]; reason: UnavailableRe
  * fx keys poll choices by label, so two choices with the same label ("Yo" / "Yo") merge into one
  * with the wrong total (1605642669765677056). Syndication keeps them by position: prefer it then.
  */
-function withSyndPoll(post: Post, synd: Json): Post {
+function withSyndDetails(post: Post, synd: Json): Post {
+  // fx's YouTube cards (rebuilt from media.external) have no title: syndication's player card does.
+  if (post.card && !post.card.title) {
+    const { card } = syndCardAndPoll(synd);
+    if (card?.title) post = { ...post, card: { ...card, url: card.url && !/^https?:\/\/t\.co\//.test(card.url) ? card.url : post.card.url } };
+  }
   if (!post.poll) return post;
   const { poll } = syndCardAndPoll(synd);
   if (!poll || poll.choices.length <= post.poll.choices.length) return post;
@@ -786,7 +792,7 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
       try {
         const synd = (await syndCheck) ?? (syndCheck ? null : await fetchSyndRaw(id));
         if (synd) latestVersionId = newerVersion(id, synd);
-        if (synd) finalPost = withSyndPoll(finalPost, synd);
+        if (synd) finalPost = withSyndDetails(finalPost, synd);
         if (synd && "note_tweet" in synd) {
           warnings.push("This long post's full text came from a backup source. Check that the ending is complete.");
           try {
@@ -811,7 +817,7 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
       const synd = await syndCheck;
       if (synd) {
         latestVersionId = newerVersion(id, synd);
-        finalPost = withSyndPoll(finalPost, synd);
+        finalPost = withSyndDetails(finalPost, synd);
       }
     }
     // First, so clients that show only the first few warnings still show it.

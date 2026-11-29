@@ -430,8 +430,8 @@ groups.api = async () => {
   check("fx reply hides the auto-inserted @mention prefix", reply.body.post?.text.startsWith("Hola") && reply.body.post.replyingTo?.handle === "peludo15habbo", reply.body.post?.text.slice(0, 40));
   const replyVx = await t(`/api/tweet/1916062489868980597?force=vxtwitter`);
   check("vx reply hides the same prefix", replyVx.body.post?.text.startsWith("Hola"), replyVx.body.post?.text.slice(0, 40));
-  const yt = await t(`/api/tweet/2126377111854465361`);
-  check("YouTube link gets a card with a proxyable thumbnail", /^https:\/\/i\.ytimg\.com\/vi\/[\w-]+\/hqdefault\.jpg$/.test(yt.body.post?.card?.image?.url ?? "") && /youtu/.test(yt.body.post.card.url), JSON.stringify(yt.body.post?.card));
+  const yt = await t(`/api/tweet/2126382096306585747`);
+  check("YouTube link gets a titled card (fx media.external + syndication title)", !!yt.body.post?.card?.title && !!yt.body.post.card.image && /youtu/.test(yt.body.post.card.url), JSON.stringify(yt.body.post?.card));
   const ytImg = await media(yt.body.post?.card?.image?.url ?? "https://i.ytimg.com/vi/ZvqYNSnsIDY/hqdefault.jpg");
   check("media proxy serves YouTube thumbnails", ytImg.r.status === 200 && ytImg.ct.startsWith("image/"), `${ytImg.r.status} ${ytImg.ct}`);
   const promo = await t(`/api/tweet/1090673433690685441?force=syndication`);

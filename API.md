@@ -163,7 +163,7 @@ LinkCard { url: string | null, title: string | null, description: string | null,
 ```
 
 - `Poll.status`: `"Final results"`, or the time left for an open poll (`"3 days left"`, `"5 hours left"`, `"12 minutes left"`, computed when the post was fetched, so up to 10 minutes stale), or `null` when the source doesn't say.
-- `LinkCard`: website, YouTube/player, app and broadcast cards. At least one of `title` and `image` is set. A YouTube link has `title: null` and a YouTube thumbnail (`i.ytimg.com`, proxy it through `/api/media`). Ad cards (promoted "convo" cards, message-me cards) are never returned.
+- `LinkCard`: website, YouTube/player, app and broadcast cards. At least one of `title` and `image` is set. A YouTube link in a quoted or reply-chain post may have `title: null` and a YouTube thumbnail (`i.ytimg.com`, proxy it through `/api/media`); on the requested post the title comes from X. Posts with their own photos or videos never get a card (as on X). Ad cards (promoted "convo" cards, message-me cards) are never returned.
 
 ### `ThreadItem` (ancestors and thread entries)
 
