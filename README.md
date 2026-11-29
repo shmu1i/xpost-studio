@@ -18,7 +18,12 @@ nothing is cut off, clamped or silently truncated.
   depth), reply ancestors, threads, polls, link cards, community notes, X Articles.
 - **Right-to-left aware** — Hebrew and Arabic posts render with correct bidi layout.
 - **Styling** — themes, solid/gradient backdrops with noise, patterns and vignette, card
-  colors, glass, borders, shadows, fonts, frames, aspect ratios, zoom/rotation/tilt.
+  colors, glass, borders, shadows, fonts (incl. Hebrew-capable ones), aspect ratios, zoom/rotation/tilt.
+- **Window frames** — the post can sit in a Mac window, an iPhone or Android phone browser, a Windows
+  browser or a Linux terminal; "Match my device" picks the visitor's own OS.
+- **Edit or start blank** — fix a post's text, name, handle, date, numbers or photo, or make a post from scratch.
+- **Draw** — pen, highlighter, arrows, boxes, circles, text, numbered steps, emoji stickers, eraser and a
+  blur tool that really blurs the saved pixels.
 - **Export** — PNG / JPEG / WebP at up to 4.5×, copy to clipboard.
 
 ## Architecture
@@ -84,6 +89,21 @@ Paste or share a link and the app designs the picture by itself; everything else
 - **Fingerprint**: `POST /api/exports` stamp (or a local id when offline) in PNG `tEXt`/`iTXt`,
   JPEG XMP + COM, WebP XMP, plus an invisible watermark (`compose-app/watermark/`, decoder shared
   with `/admin`).
+- **Window frames** (`commonMain/.../ui/card/Window.kt`): drawn in Compose (generic shapes, no real logos),
+  fixed heights in dp so they scale with every export size. The default ("Match my device") comes from
+  User-Agent Client Hints with a UA-string fallback (`platform/Device.kt`).
+- **Drawings** (`ui/card/Annotations.kt`, editor in `webMain/.../ui/DrawScreen.kt`): stored per post in
+  content coordinates (dp from the post's top-left), drawn inside the card's transform so they follow
+  zoom/rotation/tilt, and included in every export, split pages too. Blur regions draw the card again
+  through a blur filter, clipped to the region, and cut the region out of the sharp card underneath.
+- **Edits and blank posts** (`data/Edits.kt`): per-post overrides kept in localStorage; uploaded avatars
+  are cropped to a 256 px PNG and stay on the device. Edited pictures carry `XPS-Edited`, drawn ones
+  `XPS-Annotated` in their metadata.
+- **Color scheme**: the page declares `color-scheme: only light|dark` (meta + `:root`) for the active app
+  theme, which stops Chromium/Brave forced dark mode from inverting it; the HTML text fields get an opaque
+  background so they stay readable even where a browser darkens anyway. When the browser exposes a real
+  OS accent color (CSS `AccentColor`: installed desktop web apps in Chrome/Edge, Firefox on
+  Linux/macOS/Android) it seeds the app's Material 3 colors and the auto palette for colorless posts.
 - **PWA**: manifest with a share target (Android: share an X link straight into the app),
   service worker, content-hashed fonts, and an `index.html` that paints a skeleton instantly and
   starts fetching the Wasm, fonts, the post JSON and its key images in parallel.
@@ -93,7 +113,8 @@ Scripts (run from `compose-app/`, need a built site and `node`):
 ```bash
 node scripts/build-site.mjs build/site                   # Gradle build + hashed site
 API_UPSTREAM=http://localhost:8788 node scripts/serve.mjs build/site 8090   # static + /api proxy
-BASE_URL=http://localhost:8090 node scripts/app-e2e.mjs  # e2e at a 390x844 touch viewport
+BASE_URL=http://localhost:8090 node scripts/app-e2e.mjs  # e2e at a 390x844 touch viewport (optional: group list)
+BASE_URL=... OUT=dir node scripts/forced-dark.mjs tag    # screenshots under Chromium forced dark mode
 BASE_URL=http://localhost:8090 node scripts/app-test.mjs sheet   # auto-style sheet (exports)
 BASE_URL=... node scripts/load-test.mjs                  # cold / repeat load on Fast 4G
 ./gradlew :watermark:wm --args="decode /abs/path/image.png"     # read a watermark

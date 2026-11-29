@@ -80,7 +80,7 @@ fun HomeScreen(app: AppState) {
             val (inputMod, _) = rememberHtmlInput(
                 value = app.input, onValueChange = { app.input = it; app.inputError = null }, onSubmit = { app.submit() },
                 placeholder = "x.com/…/status/…", textColor = cs.onSurface, placeholderColor = cs.onSurfaceVariant.copy(alpha = 0.8f),
-                fontSizeSp = 17f, visible = app.sheet == SheetKind.None, onFocusChange = { focused = it },
+                fontSizeSp = 17f, visible = app.sheet == SheetKind.None && !app.drawing, onFocusChange = { focused = it }, background = cs.surfaceContainerHigh, cornerRadiusDp = 24f,
             )
             Surface(
                 shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh,
@@ -120,6 +120,11 @@ fun HomeScreen(app: AppState) {
                 }
             }
 
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = { vibrate(8); app.newDraft() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Icon(AppIcons.Plus, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("No link? Start from a blank post")
+            }
+
             if (app.recents.isNotEmpty()) {
                 Spacer(Modifier.height(32.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -134,7 +139,18 @@ fun HomeScreen(app: AppState) {
                 Spacer(Modifier.height(36.dp))
                 HowItWorks()
             }
-            Spacer(Modifier.height(40.dp))
+            Spacer(Modifier.height(36.dp))
+            // Quiet footer: the project is open source.
+            Row(
+                Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(20.dp)).clickable { studio.xpost.platform.openUrl(GITHUB) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp).semantics { contentDescription = "Open source on GitHub" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(AppIcons.Star, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open source on GitHub · star it if you like it", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

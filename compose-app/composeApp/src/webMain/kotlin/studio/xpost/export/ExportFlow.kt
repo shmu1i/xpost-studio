@@ -48,6 +48,9 @@ class ExportResult(
     val watermarked: Boolean,
     val pages: Int,
     val timings: Map<String, Double>,
+    /** Top-left of the post content (below any window chrome) in the first image, px. */
+    val contentX: Int = 0,
+    val contentY: Int = 0,
 )
 
 val viewerDates = OffsetDates({ tzOffsetMinutes(it.toDouble()) }, currentYear())
@@ -76,9 +79,13 @@ class ExportFlow(private val app: AppState) {
     /** Renders, fingerprints and encodes; then saves/shares/copies according to [purpose]. */
     suspend fun run(purpose: Purpose, tapAt: Double = nowMs(), forceSplit: Boolean? = null, formatOverride: Format? = null, scaleOverride: Float? = null): ExportResult? {
         if (busy) return null
+        // Fonts and emoji the picture needs must be in before it is drawn.
+        app.ensureFonts()
+        app.doc()?.annotations?.filter { it.text.isNotEmpty() }?.joinToString(" ") { it.text }?.let { app.session.ensureGlyphs(it) }
         val doc = app.doc() ?: return null
-        val env = app.env(doc)
         val prefs = app.prefs
+        val split0 = forceSplit ?: prefs.split ?: false
+        val env = app.env(doc).let { e -> if (split0) e.copy(layout = e.layout.flat()) else e }
         val format = formatOverride ?: if (purpose == Purpose.Copy) Format.Png else prefs.exportFormat
         val wanted = scaleOverride ?: prefs.scale ?: defaultScale
         busy = true; progress = 0f; error = null; label = "Getting ready…"
@@ -90,7 +97,7 @@ class ExportFlow(private val app: AppState) {
             val scale = ScalePlanner.plan(m1.widthDp, m1.heightDp, wanted, format, isIos(), deviceMemoryGb())
             val m = Exporter.measure(inp, scale)
             t["measure"] = nowMs() - t0
-            val split = forceSplit ?: prefs.split ?: false
+            val split = split0
             val plan = if (split) Splitter.plan(m, env.layout.padding ?: 40f, null, m1.widthDp * 1.25f) else null
 
             // 1. Fingerprint: server stamp, or a local id when offline / rate limited.
@@ -112,7 +119,9 @@ class ExportFlow(private val app: AppState) {
             val stamp = res?.stamp ?: "XSL-$exportId"
             t["stamp"] = nowMs() - t1
 
-            val source = "x.com/${doc.post.author.handle}/status/${doc.post.id}"
+            val draft = studio.xpost.data.isDraft(doc.post.id)
+            val source = if (draft) "XPost Studio (post made by hand)" else "x.com/${doc.post.author.handle}/status/${doc.post.id}"
+            val edited = app.edits?.isEmpty == false
             val meta = Metadata(
                 listOf(
                     "Software" to "XPost Studio",
@@ -120,7 +129,9 @@ class ExportFlow(private val app: AppState) {
                     "XPS-ExportId" to exportId,
                     "Source" to source,
                     "Title" to "${doc.post.author.name} on X",
-                ) + if (local) listOf("XPS-Local" to "true") else emptyList(),
+                ) + (if (local) listOf("XPS-Local" to "true") else emptyList()) +
+                    (if (edited && !draft) listOf("XPS-Edited" to "true") else emptyList()) +
+                    (if (doc.annotations.isNotEmpty()) listOf("XPS-Annotated" to "true") else emptyList()),
                 xmp(stamp, exportId, source),
             )
             val cell = Watermark.cellPxFor(scale)
@@ -160,7 +171,9 @@ class ExportFlow(private val app: AppState) {
             val zip = if (plan != null && (purpose == Purpose.Download || !canShareFiles())) zip(handles, "$base-pages.zip") else null
             t["total"] = nowMs() - t0
             progress = 1f
-            val result = ExportResult(handles, zip, m.widthPx, if (plan != null) plan.pageHeightPx.max() else m.heightPx, format, scale, wanted, bytes, stamp, exportId, local, watermarked, plan?.slices?.size ?: 1, t)
+            val cx = ((m.widthPx - env.layout.cardWidth * scale) / 2).roundToInt()
+            val cy = (m.cardTopPx + studio.xpost.ui.card.chromeTop(env.layout.window) * scale).roundToInt()
+            val result = ExportResult(handles, zip, m.widthPx, if (plan != null) plan.pageHeightPx.max() else m.heightPx, format, scale, wanted, bytes, stamp, exportId, local, watermarked, plan?.slices?.size ?: 1, t, cx, cy)
             last = result
             reportResult(result)
             deliver(result, purpose, tapAt)
@@ -214,7 +227,7 @@ class ExportFlow(private val app: AppState) {
             "export",
             "{\"handles\":[${r.handles.joinToString(",")}],\"zip\":${r.zipHandle ?: "null"},\"width\":${r.width},\"height\":${r.height},\"format\":\"${r.format.ext}\"," +
                 "\"scale\":${r.scale},\"requested\":${r.requestedScale},\"bytes\":${r.bytes},\"stamp\":${jsonStr(r.stamp)},\"exportId\":${jsonStr(r.exportId)}," +
-                "\"local\":${r.local},\"watermarked\":${r.watermarked},\"pages\":${r.pages},\"timings\":{${r.timings.entries.joinToString(",") { "\"${it.key}\":${it.value.roundToInt()}" }}}}",
+                "\"local\":${r.local},\"watermarked\":${r.watermarked},\"pages\":${r.pages},\"contentX\":${r.contentX},\"contentY\":${r.contentY},\"timings\":{${r.timings.entries.joinToString(",") { "\"${it.key}\":${it.value.roundToInt()}" }}}}",
         )
         report("exportState", "done")
     }

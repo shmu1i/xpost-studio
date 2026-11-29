@@ -72,6 +72,8 @@ data class RenderDoc(
     val thread: List<ThreadItem>? = null,
     /** Posts embedded in an article, by id. */
     val embedded: Map<String, Post> = emptyMap(),
+    /** Drawings on top of the picture (content coordinates, see [Ann]). */
+    val annotations: List<Ann> = emptyList(),
 )
 
 @Immutable
@@ -81,7 +83,11 @@ class CardEnv(
     val show: Show,
     val font: FontFamily,
     val images: ImageSource,
+    /** Monospace family (terminal frame), when loaded. */
+    val mono: FontFamily? = null,
 ) {
+    fun copy(look: Look = this.look, layout: Layout = this.layout, show: Show = this.show) = CardEnv(look, layout, show, font, images, mono)
+
     val c: CardColors get() = look.colors
     val fs: Float get() = layout.fontSize
     /** 1em in dp. */

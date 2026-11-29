@@ -80,6 +80,21 @@ data class Look(
     val vignette: Float = 0f,
 )
 
+/** Browser / OS window drawn around the card (generic shapes, no real logos). */
+@Serializable
+enum class WindowKind(val label: String, val id: String) {
+    None("No frame", "none"),
+    Mac("Mac window", "mac"),
+    Ios("iPhone", "ios"),
+    Android("Android phone", "android"),
+    Windows("Windows", "windows"),
+    Linux("Linux terminal", "linux");
+
+    companion object {
+        fun of(id: String?): WindowKind? = entries.firstOrNull { it.id == id }
+    }
+}
+
 /** Size and proportions. */
 @Immutable
 data class Layout(
@@ -90,7 +105,18 @@ data class Layout(
     val fontSize: Float = 19f,
     /** Space around the card in dp; null = automatic. */
     val padding: Float? = null,
-)
+    val window: WindowKind = WindowKind.None,
+    /** Card scale inside the picture (the picture grows so nothing is cut off). */
+    val zoom: Float = 1f,
+    /** Rotation in degrees (clockwise). */
+    val rotate: Float = 0f,
+    /** 3D tilt in degrees around the horizontal / vertical axis. */
+    val tiltX: Float = 0f,
+    val tiltY: Float = 0f,
+) {
+    val transformed: Boolean get() = zoom != 1f || rotate != 0f || tiltX != 0f || tiltY != 0f
+    fun flat() = copy(zoom = 1f, rotate = 0f, tiltX = 0f, tiltY = 0f)
+}
 
 /** What parts of the post are shown. */
 @Immutable

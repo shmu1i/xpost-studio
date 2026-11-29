@@ -93,9 +93,22 @@ fun App() {
     }
     LaunchedEffect(Unit) { automation(app) }
 
-    XpsTheme(app.dark, f.card) {
+    LaunchedEffect(app.prefs.font, app.prefs.window) { app.ensureFonts() }
+    // A small, one-time joke for Windows visitors when the Edge-style frame shows up.
+    val onEditor0 = app.session.response != null
+    val window = studio.xpost.style.WindowKind.of(app.prefs.window) ?: app.deviceWindow
+    LaunchedEffect(onEditor0, window) {
+        if (onEditor0 && window == studio.xpost.style.WindowKind.Windows && studio.xpost.platform.storageGet("xps:edge-joke") == null) {
+            delay(900)
+            studio.xpost.platform.storageSet("xps:edge-joke", "1")
+            app.snackbar = "Edge? Bold choice."
+        }
+    }
+    XpsTheme(app.dark, f.card, app.accent) {
         val bg = MaterialTheme.colorScheme.surface
-        LaunchedEffect(app.dark) { setThemeColor(bg.hex(), app.dark) }
+        val scheme = MaterialTheme.colorScheme
+        androidx.compose.runtime.SideEffect { lastScheme = scheme }
+        LaunchedEffect(app.dark) { setThemeColor(bg.hex(), app.dark); studio.xpost.platform.setColorScheme(app.dark) }
         androidx.compose.runtime.CompositionLocalProvider(LocalDates provides viewerDates) {
             Box(Modifier.fillMaxSize().background(bg).safeDrawingPadding()) {
                 val onEditor = app.session.currentId != null
@@ -104,6 +117,7 @@ fun App() {
                 }
                 Sheets(app)
                 FullViewer(app)
+                if (app.drawing) DrawScreen(app)
                 app.snackbar?.let { msg ->
                     LaunchedEffect(msg) { delay(2600); if (app.snackbar == msg) app.snackbar = null }
                     Snackbar(Modifier.align(Alignment.BottomCenter).padding(16.dp)) { Text(msg) }
@@ -132,7 +146,16 @@ private suspend fun automation(app: AppState) {
                     "theme" -> app.updatePrefs { it.copy(theme = parts[1].takeIf { t -> t != "auto" }) }
                     "prefs" -> app.updatePrefs { studio.xpost.data.json.decodeFromString(studio.xpost.data.Prefs.serializer(), cmd.substringAfter(':')) }
                     "sheet" -> app.sheet = SheetKind.valueOf(parts[1])
-                    "tab" -> { app.sheet = SheetKind.Customize; app.customizeTab = parts[1].toInt() }
+                    "tab" -> { app.sheet = SheetKind.Customize; app.customizeTab = parts[1].toIntOrNull() ?: Tab.valueOf(parts[1]).ordinal }
+                    "edits" -> { val e = studio.xpost.data.json.decodeFromString(studio.xpost.data.PostEdits.serializer(), cmd.substringAfter(':')); app.updateEdits { e } }
+                    "clearEdits" -> app.clearEdits()
+                    "draft" -> app.newDraft()
+                    "ann" -> app.setAnnotations(studio.xpost.data.json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(studio.xpost.ui.card.Ann.serializer()), cmd.substringAfter(':')))
+                    "draw" -> { app.sheet = SheetKind.None; app.drawing = parts[1] == "on" }
+                    "drawTool" -> drawCommand(cmd.substringAfter(':'))
+                    "fonts" -> app.ensureFonts()
+                    "contrast" -> report("contrast", lastScheme?.let(::contrastAudit) ?: "null")
+                    "env" -> report("env", "{\"os\":\"${app.os}\",\"window\":\"${app.doc()?.let { app.env(it).layout.window.id }}\",\"accent\":${app.accent?.let { "\"" + it.hex() + "\"" } ?: "null"},\"dark\":${app.dark},\"snackbar\":${app.snackbar?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"text\":${studio.xpost.export.jsonStr(app.doc()?.post?.text?.take(80) ?: "")},\"name\":${studio.xpost.export.jsonStr(app.doc()?.post?.author?.name ?: "")},\"likes\":${app.doc()?.post?.metrics?.likes},\"anns\":${app.annotations.size},\"font\":\"${app.prefs.font}\",\"cardFont\":${app.cardFamily != null},\"mono\":${app.monoFamily != null}}")
                     "home" -> app.goHome()
                     "quotes" -> app.session.loadAllQuotes()
                     "show" -> app.updatePrefs { it.copy(show = studio.xpost.data.json.decodeFromString(studio.xpost.style.Show.serializer(), cmd.substringAfter(':'))) }
@@ -145,5 +168,34 @@ private suspend fun automation(app: AppState) {
             }
         }
         delay(80)
+    }
+}
+
+private var lastScheme: androidx.compose.material3.ColorScheme? = null
+
+/**
+ * WCAG contrast of every text-on-background pair of color roles the app chrome uses (JSON list,
+ * worst first). Text roles must reach 4.5:1; the placeholder (80% onSurfaceVariant) 3:1 like large text.
+ */
+internal fun contrastAudit(c: androidx.compose.material3.ColorScheme): String {
+    fun cr(fg: androidx.compose.ui.graphics.Color, bg: androidx.compose.ui.graphics.Color) = studio.xpost.style.contrast(studio.xpost.style.over(fg, bg), bg)
+    val bgs = listOf("surface" to c.surface, "surfaceContainerLowest" to c.surfaceContainerLowest, "surfaceContainerLow" to c.surfaceContainerLow,
+        "surfaceContainer" to c.surfaceContainer, "surfaceContainerHigh" to c.surfaceContainerHigh, "surfaceContainerHighest" to c.surfaceContainerHighest)
+    val rows = ArrayList<Triple<String, Float, Float>>()
+    for ((n, b) in bgs) {
+        rows += Triple("onSurface/$n", cr(c.onSurface, b), 4.5f)
+        rows += Triple("onSurfaceVariant/$n", cr(c.onSurfaceVariant, b), 4.5f)
+        rows += Triple("primary/$n", cr(c.primary, b), 4.5f)
+        rows += Triple("error/$n", cr(c.error, b), 4.5f)
+        rows += Triple("placeholder/$n", cr(c.onSurfaceVariant.copy(alpha = 0.8f), b), 3f)
+    }
+    rows += Triple("onPrimary/primary", cr(c.onPrimary, c.primary), 4.5f)
+    rows += Triple("onPrimaryContainer/primaryContainer", cr(c.onPrimaryContainer, c.primaryContainer), 4.5f)
+    rows += Triple("onSecondaryContainer/secondaryContainer", cr(c.onSecondaryContainer, c.secondaryContainer), 4.5f)
+    rows += Triple("onTertiaryContainer/tertiaryContainer", cr(c.onTertiaryContainer, c.tertiaryContainer), 4.5f)
+    rows += Triple("onErrorContainer/errorContainer", cr(c.onErrorContainer, c.errorContainer), 4.5f)
+    rows += Triple("inverseOnSurface/inverseSurface", cr(c.inverseOnSurface, c.inverseSurface), 4.5f)
+    return rows.sortedBy { it.second / it.third }.joinToString(",", "[", "]") { (n, v, min) ->
+        "{\"pair\":\"$n\",\"ratio\":${(v * 100).toInt() / 100.0},\"min\":$min,\"ok\":${v >= min}}"
     }
 }

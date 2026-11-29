@@ -20,15 +20,21 @@ import studio.xpost.style.hex
  * copy/paste menu and the on-screen keyboard; Compose draws only the field's chrome around it.
  */
 
-private fun createInputJs(placeholder: String, onInput: (String) -> Unit, onEnter: () -> Unit, onFocus: (Boolean) -> Unit): JsAny = js(
+private fun createInputJs(kind: String, placeholder: String, label: String, onInput: (String) -> Unit, onEnter: () -> Unit, onFocus: (Boolean) -> Unit): JsAny = js(
     """(function () {
-        var el = document.createElement('input');
-        el.type = 'url'; el.inputMode = 'url'; el.enterKeyHint = 'go'; el.autocomplete = 'off';
-        el.setAttribute('autocapitalize', 'off'); el.setAttribute('autocorrect', 'off'); el.spellcheck = false;
+        var multi = kind === 'textarea';
+        var el = document.createElement(multi ? 'textarea' : 'input');
+        if (kind === 'url') { el.type = 'url'; el.inputMode = 'url'; el.enterKeyHint = 'go';
+            el.setAttribute('autocapitalize', 'off'); el.setAttribute('autocorrect', 'off'); el.spellcheck = false; }
+        else if (kind === 'count') { el.type = 'text'; el.inputMode = 'decimal'; el.enterKeyHint = 'done'; el.spellcheck = false; }
+        else if (kind === 'datetime-local') { el.type = 'datetime-local'; }
+        else if (!multi) { el.type = 'text'; el.enterKeyHint = 'done'; }
+        el.autocomplete = 'off';
         el.dir = 'auto'; el.placeholder = placeholder; el.className = 'xps-input';
-        el.setAttribute('aria-label', placeholder);
+        el.setAttribute('aria-label', label || placeholder);
         el.addEventListener('input', function () { onInput(el.value); });
-        el.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); onEnter(); el.blur(); } });
+        el.addEventListener('change', function () { onInput(el.value); });
+        el.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !multi) { e.preventDefault(); onEnter(); el.blur(); } });
         el.addEventListener('focus', function () { onFocus(true); });
         el.addEventListener('blur', function () { onFocus(false); });
         document.body.appendChild(el);
@@ -41,8 +47,10 @@ private fun placeJs(el: JsAny, x: Double, y: Double, w: Double, h: Double, visib
         s.visibility = visible && w > 0 ? 'visible' : 'hidden'; if (!visible && document.activeElement === el) el.blur(); }"""
 )
 
-private fun styleJs(el: JsAny, color: String, placeholderColor: String, fontPx: Double): Unit = js(
-    """{ el.style.color = color; el.style.fontSize = fontPx + 'px'; el.style.setProperty('--ph', placeholderColor); }"""
+// An opaque background (the field's own color) keeps the text readable if a browser force-darkens
+// the page anyway (Chromium does with a light OS theme): the box and its text are then inverted together.
+private fun styleJs(el: JsAny, color: String, placeholderColor: String, fontPx: Double, bg: String, radius: Double): Unit = js(
+    """{ el.style.color = color; el.style.fontSize = fontPx + 'px'; el.style.setProperty('--ph', placeholderColor); el.style.background = bg; el.style.borderRadius = radius + 'px'; }"""
 )
 
 private fun valueJs(el: JsAny): String = js("el.value")
@@ -71,23 +79,32 @@ fun rememberHtmlInput(
     fontSizeSp: Float,
     visible: Boolean,
     onFocusChange: (Boolean) -> Unit = {},
+    kind: String = "url",
+    label: String = "",
+    background: Color = Color.Transparent,
+    cornerRadiusDp: Float = 0f,
 ): Pair<Modifier, HtmlInputHandle> {
     val change = rememberUpdatedState(onValueChange)
     val submit = rememberUpdatedState(onSubmit)
     val focus = rememberUpdatedState(onFocusChange)
-    val handle = remember { HtmlInputHandle(createInputJs(placeholder, { change.value(it) }, { submit.value() }, { focus.value(it) })) }
+    val handle = remember { HtmlInputHandle(createInputJs(kind, placeholder, label, { change.value(it) }, { submit.value() }, { focus.value(it) })) }
     DisposableEffect(Unit) { onDispose { removeJs(handle.el) } }
     LaunchedEffect(value) { setValueJs(handle.el, value) }
-    LaunchedEffect(textColor, placeholderColor, fontSizeSp) { styleJs(handle.el, textColor.hex(), placeholderColor.hex(), fontSizeSp.toDouble()) }
+    LaunchedEffect(textColor, placeholderColor, fontSizeSp, background) {
+        styleJs(handle.el, textColor.hex(), placeholderColor.hex(), fontSizeSp.toDouble(), if (background.alpha == 0f) "transparent" else background.hex(), cornerRadiusDp.toDouble())
+    }
     val density = LocalDensity.current.density
     val vis = rememberUpdatedState(visible)
     val bounds = remember { DoubleArray(4) }
-    LaunchedEffect(visible) { placeJs(handle.el, bounds[0], bounds[1], bounds[2], bounds[3], visible) }
+    val clipped = remember { BooleanArray(1) }
+    LaunchedEffect(visible) { placeJs(handle.el, bounds[0], bounds[1], bounds[2], bounds[3], visible && !clipped[0]) }
     val mod = Modifier.onGloballyPositioned { c ->
         val b = c.boundsInWindow()
         bounds[0] = b.left / density.toDouble(); bounds[1] = b.top / density.toDouble()
         bounds[2] = b.width / density.toDouble(); bounds[3] = b.height / density.toDouble()
-        placeJs(handle.el, bounds[0], bounds[1], bounds[2], bounds[3], vis.value)
+        // Partly scrolled out of its container (e.g. a sheet): hide instead of floating over other UI.
+        clipped[0] = b.height < c.size.height - 1f || b.width < c.size.width - 1f
+        placeJs(handle.el, bounds[0], bounds[1], bounds[2], bounds[3], vis.value && !clipped[0])
     }
     return mod to handle
 }

@@ -83,7 +83,7 @@ async function coldLoad(browser, label, opts) {
   const mem = await memory(page, cdp);
   const res = { label, firstFrameMs: Math.round(firstFrame), fontsReadyMs: Math.round(fontsReady), cardShownMs: Math.round(cardShown), emojiReadyMs: Math.round(emojiReady), fcpMs: fcp && Math.round(fcp),
     fetchMs: Math.round(await xps(page, "fetchMs")), transferredBytes: n.reduce((a, r) => a + (r.bytes ?? 0), 0), requests: n.length,
-    thirdParty: n.filter((r) => r.url && !r.url.startsWith(BASE) && !r.url.includes("workers.dev")).map((r) => r.url), mem,
+    thirdParty: n.filter((r) => r.url && !r.url.startsWith(BASE)).map((r) => r.url), mem,
     biggest: n.sort((a, b) => b.bytes - a.bytes).slice(0, 6).map((r) => `${r.url?.replace(BASE, "")} ${r.enc} ${r.bytes}`) };
   await page.screenshot({ path: join(OUT, `${label}.png`) });
   await ctx.close();

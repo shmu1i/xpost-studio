@@ -119,7 +119,6 @@ private fun WhatToShowSheet(app: AppState) {
 
 // --------------------------------------------------------------------------------- customize
 
-private val TABS = listOf("Look", "Background", "Card", "Text & content", "Size", "Export")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -129,21 +128,26 @@ private fun CustomizeSheet(app: AppState) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Customize", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { vibrate(8); app.sheet = SheetKind.None; app.drawing = true }) {
+                Icon(AppIcons.Pen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Draw")
+            }
             TextButton(onClick = { vibrate(8); app.variation = 0; app.updatePrefs { it.resetLook() } }, enabled = !app.prefs.isAuto || app.variation != 0) {
                 Icon(AppIcons.Reset, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Reset to auto")
             }
         }
         PrimaryScrollableTabRow(selectedTabIndex = app.customizeTab, edgePadding = 12.dp, containerColor = cs.surfaceContainerLow) {
-            TABS.forEachIndexed { i, t -> Tab(selected = app.customizeTab == i, onClick = { app.customizeTab = i }, text = { Text(t) }) }
+            Tab.entries.forEachIndexed { i, t -> Tab(selected = app.customizeTab == i, onClick = { app.customizeTab = i }, text = { Text(t.label) }) }
         }
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
-            when (app.customizeTab) {
-                0 -> LookTab(app, doc)
-                1 -> BackgroundTab(app, doc)
-                2 -> CardTab(app)
-                3 -> ContentTab(app)
-                4 -> SizeTab(app)
-                5 -> ExportTab(app, doc)
+            when (Tab.entries[app.customizeTab.coerceIn(0, Tab.entries.lastIndex)]) {
+                Tab.Look -> LookTab(app, doc)
+                Tab.Background -> BackgroundTab(app, doc)
+                Tab.Card -> CardTab(app)
+                Tab.Frame -> FrameTab(app)
+                Tab.Content -> ContentTab(app)
+                Tab.Size -> SizeTab(app)
+                Tab.Edit -> EditTab(app)
+                Tab.Export -> ExportTab(app, doc)
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -183,7 +187,7 @@ private fun BackgroundTab(app: AppState, doc: RenderDoc) {
         for (w in Wallpapers.all.filter { cat == null || it.category == cat }) {
             val p = app.prefs.copy(wallpaper = w.id, solid = null, gradient = null)
             val look = studio.xpost.data.effectiveLook(doc.post, studio.xpost.data.shapeOf(doc), app.session.palette ?: studio.xpost.style.PaletteInfo(emptyList()), app.variation, p)
-            StyleThumb(CardEnv(look, env.layout, env.show, env.font, env.images), w.name, app.prefs.wallpaper == w.id) {
+            StyleThumb(env.copy(look = look), w.name, app.prefs.wallpaper == w.id) {
                 vibrate(6); app.updatePrefs { it.copy(wallpaper = w.id, solid = null, gradient = null) }
             }
         }
@@ -228,9 +232,10 @@ private fun CardTab(app: AppState) {
     Spacer(Modifier.height(18.dp))
     SliderRow("Rounded corners", app.prefs.radius ?: env.look.radius, 0f..40f, format = { "${it.roundToInt()}" }) { v -> app.updatePrefs { it.copy(radius = v) } }
     SliderRow("Shadow", app.prefs.shadow ?: env.look.shadow, 0f..1f) { v -> app.updatePrefs { it.copy(shadow = v) } }
-    ToggleRow("Thin outline", (app.prefs.border ?: env.look.border) > 0.05f) { v -> app.updatePrefs { it.copy(border = if (v) 0.6f else 0f) } }
+    SliderRow("Outline", app.prefs.border ?: env.look.border, 0f..1f) { v -> app.updatePrefs { it.copy(border = v) } }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContentTab(app: AppState) {
     val doc = app.doc() ?: return
@@ -238,6 +243,14 @@ private fun ContentTab(app: AppState) {
     val r = app.session.response
     val s = app.prefs.show
     fun set(f: (Show) -> Show) = app.updatePrefs { it.copy(show = f(it.show)) }
+    Label("Font")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (f in studio.xpost.fonts.CardFont.entries) {
+            val sel = (studio.xpost.fonts.CardFont.of(app.prefs.font) ?: studio.xpost.fonts.CardFont.Inter) == f
+            FilterChip(selected = sel, onClick = { vibrate(6); app.updatePrefs { it.copy(font = if (f == studio.xpost.fonts.CardFont.Inter) null else f.id) } }, label = { Text(f.label) })
+        }
+    }
+    Text("Rounded and Classic serif include Hebrew letters; the others use a matching Hebrew font.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
     SliderRow("Text size", app.prefs.fontSize ?: env.layout.fontSize, 14f..30f, format = { "${it.roundToInt()}" }) { v -> app.updatePrefs { it.copy(fontSize = v) } }
     SliderRow("Card width", app.prefs.cardWidth ?: env.layout.cardWidth, 380f..760f, format = { "${it.roundToInt()}" }) { v -> app.updatePrefs { it.copy(cardWidth = v) } }
     HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -293,6 +306,38 @@ private fun SizeTab(app: AppState) {
     val auto = app.prefs.padding == null
     ToggleRow("Automatic space around the card", auto) { v -> app.updatePrefs { it.copy(padding = if (v) null else 48f) } }
     if (!auto) SliderRow("Space around the card", app.prefs.padding ?: 48f, 12f..120f, format = { "${it.roundToInt()}" }) { v -> app.updatePrefs { it.copy(padding = v) } }
+    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+    Label("Angle and zoom")
+    SliderRow("Zoom", app.prefs.zoom ?: 1f, 0.5f..2f, format = { "${(it * 100).roundToInt()}%" }) { v -> app.updatePrefs { it.copy(zoom = v.snap(1f, 0.04f)) } }
+    SliderRow("Rotate", app.prefs.rotate ?: 0f, -45f..45f, format = { "${it.roundToInt()}°" }) { v -> app.updatePrefs { it.copy(rotate = v.snap(0f, 1.5f)) } }
+    SliderRow("Tilt forward / back", app.prefs.tiltX ?: 0f, -30f..30f, format = { "${it.roundToInt()}°" }) { v -> app.updatePrefs { it.copy(tiltX = v.snap(0f, 1.5f)) } }
+    SliderRow("Tilt left / right", app.prefs.tiltY ?: 0f, -30f..30f, format = { "${it.roundToInt()}°" }) { v -> app.updatePrefs { it.copy(tiltY = v.snap(0f, 1.5f)) } }
+    val bent = app.prefs.zoom != null || app.prefs.rotate != null || app.prefs.tiltX != null || app.prefs.tiltY != null
+    TextButton(onClick = { app.updatePrefs { it.copy(zoom = null, rotate = null, tiltX = null, tiltY = null) } }, enabled = bent) { Text("Straighten") }
+    Text("The picture grows so a turned card is never cut off. Pages of a split picture stay straight.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Snaps to [to] when within [eps] (sliders: easy to get back to exactly straight / 100%). */
+private fun Float.snap(to: Float, eps: Float) = if (kotlin.math.abs(this - to) < eps) to else this
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FrameTab(app: AppState) {
+    val cur = studio.xpost.style.WindowKind.of(app.prefs.window)
+    Label("Window around the post")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = cur == null, onClick = { vibrate(6); app.updatePrefs { it.copy(window = null) } },
+            label = { Text("Match my device (${app.deviceWindow.label})") }, leadingIcon = { Icon(AppIcons.Sparkle, null, Modifier.size(16.dp)) })
+        for (k in studio.xpost.style.WindowKind.entries) {
+            FilterChip(selected = cur == k, onClick = { vibrate(6); app.updatePrefs { it.copy(window = k.id) } }, label = { Text(k.label) })
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Text(
+        "Match my device picks a frame for the device you're using now (${studio.xpost.data.osLabel(app.os)}). The frame is part of the saved picture.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -319,8 +364,13 @@ private fun ExportTab(app: AppState, doc: RenderDoc) {
     ToggleRow("Split into pages (numbered pictures, never cutting a line)", app.prefs.split == true) { v -> app.updatePrefs { it.copy(split = v) } }
     Spacer(Modifier.height(12.dp))
     val scope = rememberCoroutineScope()
-    OutlinedButton(onClick = { scope.launch { ex.run(Purpose.Download) } }, enabled = !ex.busy, shapes = ButtonDefaults.shapes()) {
-        Icon(AppIcons.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Download file")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = { scope.launch { ex.run(Purpose.Download) } }, enabled = !ex.busy, shapes = ButtonDefaults.shapes()) {
+            Icon(AppIcons.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Download file")
+        }
+        OutlinedButton(onClick = { app.sheet = SheetKind.None; app.drawing = true }, shapes = ButtonDefaults.shapes()) {
+            Icon(AppIcons.Pen, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Draw on it")
+        }
     }
 }
 
@@ -347,6 +397,10 @@ private fun ReadySheet(app: AppState) {
         OutlinedButton(onClick = { app.export.download(r); app.sheet = SheetKind.None }, modifier = Modifier.fillMaxWidth().height(52.dp), shapes = ButtonDefaults.shapes()) {
             Icon(AppIcons.Download, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Download")
         }
+        Spacer(Modifier.height(4.dp))
+        TextButton(onClick = { app.sheet = SheetKind.None; app.drawing = true }, modifier = Modifier.fillMaxWidth()) {
+            Icon(AppIcons.Pen, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Draw on it first (arrows, highlights, blur…)")
+        }
     }
 }
 
@@ -368,9 +422,21 @@ private fun AboutSheet(app: AppState) {
         Spacer(Modifier.height(16.dp))
         Text("Posts and media belong to their authors. Not affiliated with X Corp.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
-        Text("Emoji graphics: Twemoji © Twitter, Inc. and contributors (CC-BY 4.0). Fonts: Inter and Noto (SIL Open Font License).",
+        Text("Emoji graphics: Twemoji © Twitter, Inc. and contributors (CC-BY 4.0). Fonts: Inter, Noto, Rubik, Frank Ruhl Libre and JetBrains Mono (SIL Open Font License).",
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+        Text("Open source", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text("XPost Studio is free software (AGPL-3.0). Read the code, report a bug, or give it a star if it saved you a screenshot or two.",
+            style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
+        FilledTonalButton(onClick = { studio.xpost.platform.openUrl(GITHUB) }, shapes = ButtonDefaults.shapes()) {
+            Icon(AppIcons.Star, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Star it on GitHub")
+        }
+        Row {
+            TextButton(onClick = { studio.xpost.platform.openUrl("$GITHUB/blob/main/LICENSE") }) { Text("License (AGPL-3.0)") }
+            TextButton(onClick = { studio.xpost.platform.openUrl("$GITHUB/blob/main/COMMERCIAL-LICENSE.md") }) { Text("Commercial license") }
+        }
         TextButton(onClick = { studio.xpost.platform.openUrl("classic/") }) { Text("Open the classic editor") }
     }
 }
@@ -412,7 +478,7 @@ private fun SheetColumn(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Label(t: String) {
+internal fun Label(t: String) {
     Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
 }
 
@@ -430,7 +496,7 @@ fun ToggleRow(label: String, checked: Boolean, enabled: Boolean = true, onChange
 }
 
 @Composable
-private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, format: (Float) -> String = { "${(it * 100).roundToInt()}%" }, onChange: (Float) -> Unit) {
+internal fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, format: (Float) -> String = { "${(it * 100).roundToInt()}%" }, onChange: (Float) -> Unit) {
     var v by remember(value) { mutableFloatStateOf(value) }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row {
@@ -468,3 +534,5 @@ private fun Connected(options: List<String>, selected: Int, onSelect: (Int) -> U
     }
 }
 
+
+const val GITHUB = "https://github.com/shmu1i/xpost-studio"

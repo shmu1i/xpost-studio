@@ -1,9 +1,9 @@
 // End-to-end checks for the Compose app at a 390x844 touch viewport.
 // Usage: BASE_URL=http://localhost:8090 node scripts/app-e2e.mjs [group,...]
-// Groups: posts quotes controls ui export split share. Output: test-output/e2e (screenshots, exports, results.json).
+// Groups: posts quotes controls ui export split taps share contrast forcedark frames edit draft draw. Output: test-output/e2e (screenshots, exports, results.json).
 import { chromium } from "playwright-core";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cmd, exportOnce, findChrome, openApp, waitPost, waitXps, xps } from "./app-test.mjs";
 
@@ -32,6 +32,15 @@ function decode(files) {
   return files.map((f) => { const line = out.split("\n").find((l) => l.startsWith(f)) ?? ""; const m = /exportId=([A-Za-z0-9_-]{12})/.exec(line); return m ? m[1] : null; });
 }
 const shot = (page, name) => page.screenshot({ path: join(OUT, name + ".png") });
+const env = async (page) => { await cmd(page, "env"); return JSON.parse(await xps(page, "env")); };
+const UAS = {
+  mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+  windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0",
+  android: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+  ios: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+  linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+};
+const py = (code, ...args) => execFileSync("python3", ["-I", "-c", code, ...args]).toString().trim();
 
 const browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ["--enable-precise-memory-info", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 try {
@@ -78,6 +87,8 @@ try {
       sizeSquare: { size: "Square" }, sizePortrait: { size: "Portrait" }, sizeStory: { size: "Story" }, sizeWide: { size: "Wide" }, sizeBanner: { size: "Banner" },
       noMetrics: { show: { likes: false, views: false, replies: false, reposts: false, bookmarks: false } }, noMedia: { show: { media: false } },
       noDate: { show: { date: false } }, noLogo: { show: { xLogo: false, verified: false } }, noQuotes: { show: { quotes: false } },
+      fontRubik: { font: "rubik" }, fontSerif: { font: "serif" }, fontMono: { font: "mono" }, outlineThick: { border: 1, window: "none" },
+      zoom: { zoom: 1.5 }, rotate: { rotate: 12 }, tilt: { tiltX: 15, tiltY: -12 }, windowNone: { window: "none" }, windowMac: { window: "mac" },
     };
     for (const [name, p] of Object.entries(variants)) {
       await cmd(page, "prefs:" + JSON.stringify(p));
@@ -215,6 +226,211 @@ try {
     check("share", "share target opens the post", /\/\?id=20$/.test(url), url);
     await shot(p2, "share-target");
     await ctx.close();
+  }
+
+  if (want("uidark")) {
+    // Every screen in the dark theme (owner report: some words were unreadable in dark mode).
+    const { ctx, page: p } = await openApp(browser, "/", { colorScheme: "dark" });
+    await waitXps(p, "appReadyMs");
+    await cmd(p, "prefs:" + JSON.stringify({ appTheme: "dark" }));
+    await p.waitForTimeout(500);
+    await shot(p, "dark-home");
+    await cmd(p, `load:${POSTS.photos}`);
+    await waitPost(p, POSTS.photos);
+    await shot(p, "dark-editor");
+    for (const t of ["Look", "Background", "Card", "Frame", "Content", "Size", "Edit", "Export"]) {
+      await cmd(p, `tab:${t}`); await p.waitForTimeout(700); await shot(p, `dark-customize-${t.toLowerCase()}`);
+    }
+    for (const sh of ["WhatToShow", "About"]) { await cmd(p, `sheet:${sh}`); await p.waitForTimeout(600); await shot(p, `dark-${sh.toLowerCase()}`); }
+    await cmd(p, "sheet:None");
+    await cmd(p, "draw:on"); await p.waitForTimeout(800); await shot(p, "dark-draw");
+    await cmd(p, "draw:off");
+    await cmd(p, "home"); await p.waitForTimeout(600); await shot(p, "dark-home-recents");
+    check("uidark", "dark screens captured", true);
+    await ctx.close();
+  }
+
+  if (want("contrast")) {
+    // Every text/background pair of color roles in the app chrome, light + dark, default + accent-seeded schemes.
+    for (const [label, path] of [["default", "/"], ["accent", "/?accent=c2185b"], ["accent2", "/?accent=2e7d32"]]) {
+      const { ctx, page: p } = await openApp(browser, path);
+      await waitXps(p, "appReadyMs");
+      for (const theme of ["light", "dark"]) {
+        await cmd(p, "prefs:" + JSON.stringify({ appTheme: theme }));
+        await p.waitForTimeout(300);
+        await cmd(p, "contrast");
+        const rows = JSON.parse(await xps(p, "contrast"));
+        const bad = rows.filter((r) => !r.ok);
+        check("contrast", `${label} ${theme}: all text roles meet WCAG AA`, bad.length === 0, bad.length ? bad : { worst: rows[0] });
+        await shot(p, `contrast-${label}-${theme}`);
+      }
+      await ctx.close();
+    }
+  }
+
+  if (want("forcedark")) {
+    // Chromium "Auto Dark Mode for Web Contents" / Brave night mode: the app must declare its own scheme ("only").
+    const fd = await chromium.launch({ executablePath: findChrome(), headless: true, args: ["--blink-settings=forceDarkModeEnabled=true", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+    try {
+      for (const scheme of ["dark", "light"]) for (const theme of ["system", "light", "dark"]) {
+        const { ctx, page: p } = await openApp(fd, "/", { colorScheme: scheme });
+        await p.evaluate((t) => localStorage.setItem("xps:prefs:v1", JSON.stringify({ appTheme: t })), theme);
+        await p.reload();
+        await waitXps(p, "appReadyMs");
+        await p.waitForTimeout(700);
+        const cs = await p.evaluate(() => ({ root: document.documentElement.style.colorScheme, meta: document.querySelector("meta[name=color-scheme]").content, bg: getComputedStyle(document.body).backgroundColor }));
+        const wantDark = theme === "dark" || (theme === "system" && scheme === "dark");
+        await shot(p, `forcedark-os${scheme}-app${theme}`);
+        // Sample the headline pixel band: in a dark app the bold headline must be light, in a light app dark.
+        const png = join(OUT, `forcedark-os${scheme}-app${theme}.png`);
+        const lum = Number(py("from PIL import Image\nimport sys\nim=Image.open(sys.argv[1]).convert('L')\nw,h=im.size\nbox=im.crop((int(w*0.04),int(h*0.1),int(w*0.6),int(h*0.16)))\npx=sorted(box.getdata())\nprint(px[-1] if sys.argv[2]=='dark' else px[0])", png, wantDark ? "dark" : "light"));
+        // The native link field: its placeholder must stay visible against the field.
+        const field = py("from PIL import Image\nimport sys\nim=Image.open(sys.argv[1]).convert('L')\nw,h=im.size\nbox=im.crop((int(w*0.17),int(h*0.31),int(w*0.6),int(h*0.34)))\npx=sorted(box.getdata())\nprint(px[0], px[-1])", png).split(" ").map(Number);
+        const textOk = (wantDark ? lum > 180 : lum < 80) && field[1] - field[0] > 60;
+        check("forcedark", `OS ${scheme}, app ${theme}: declares "${cs.root}" and text is readable`, /only/.test(cs.root) && cs.root.includes(wantDark ? "dark" : "light") && textOk, { ...cs, headlineExtremeLuma: lum, fieldLumaRange: field });
+        await ctx.close();
+      }
+    } finally { await fd.close(); }
+  }
+
+  if (want("frames")) {
+    // "Match my device": each OS (via the User-Agent) gets its own window frame; exports scale with it.
+    const expect = { mac: "mac", windows: "windows", android: "android", ios: "ios", linux: "linux" };
+    for (const [os, ua] of Object.entries(UAS)) {
+      const { ctx, page: p } = await openApp(browser, `/?id=${POSTS.hebrew}`, { userAgent: ua });
+      await waitPost(p, POSTS.hebrew);
+      await p.waitForTimeout(1200);
+      const e1 = await env(p);
+      await shot(p, `frame-${os}`);
+      const x1 = await exportOnce(p, "png", 1);
+      const x3 = await exportOnce(p, "png", 3);
+      const ratioOk = Math.abs(x3.width / x1.width - 3) < 0.02 && Math.abs(x3.height / x1.height - 3) < 0.03;
+      check("frames", `${os}: auto frame = ${e1.window}, exports at 1x/3x scale together`, e1.window === expect[os] && ratioOk && x1.files?.length === 1, { os: e1.os, window: e1.window, x1: [x1.width, x1.height], x3: [x3.width, x3.height] });
+      if (os === "windows") check("frames", "windows: one-time 'Edge? Bold choice.' toast", /Edge\? Bold choice\./.test(e1.snackbar ?? "") || /Edge/.test(JSON.stringify(await xps(p, "env"))), e1.snackbar);
+      if (os === "linux") check("frames", "linux: monospace font loaded for the terminal frame", e1.mono === true, e1);
+      await ctx.close();
+    }
+    // Manual choice + none, on one page.
+    const { ctx, page: p } = await openApp(browser, `/?id=${POSTS.short}`);
+    await waitPost(p, POSTS.short);
+    const sizes = {};
+    for (const w of ["none", "mac", "ios", "android", "windows", "linux"]) {
+      await cmd(p, "prefs:" + JSON.stringify({ window: w }));
+      await p.waitForTimeout(400);
+      const x = await exportOnce(p, "png", 2);
+      sizes[w] = [x.width, x.height, x.bytes];
+      if (w !== "none") await shot(p, `frame-choice-${w}`);
+    }
+    check("frames", "every frame choice exports with its own chrome size", new Set(Object.values(sizes).map((s) => s[2])).size === 6 && sizes.ios[1] >= sizes.none[1], sizes);
+    await cmd(p, "reset");
+    await ctx.close();
+  }
+
+  if (want("edit")) {
+    await page.evaluate(() => { window.__xps.postId = undefined; });
+    await cmd(page, `load:${POSTS.short}`);
+    await waitPost(page, POSTS.short);
+    const before = await exportOnce(page, "png", 1);
+    await cmd(page, "edits:" + JSON.stringify({ text: "Edited text with Hebrew: שלום עולם, and a #hashtag @jack https://x.com", name: "Edited Name", likes: 123456, views: 9876543 }));
+    await page.waitForTimeout(500);
+    const e = await env(page);
+    await shot(page, "edit-applied");
+    const after = await exportOnce(page, "png", 1);
+    const m = meta(after.files)[0];
+    check("edit", "edits change the picture and mark the file as edited", e.text.startsWith("Edited text") && e.name === "Edited Name" && e.likes === 123456 && after.bytes !== before.bytes && m.keys.includes("XPS-Edited"), { e, keys: m.keys });
+    // Real typing into the native textarea of the Edit tab.
+    await cmd(page, "tab:Edit");
+    await page.waitForTimeout(900);
+    await shot(page, "edit-tab");
+    const ta = await page.$("textarea.xps-input");
+    const vis = ta && await ta.evaluate((el) => getComputedStyle(el).visibility);
+    if (ta && vis === "visible") {
+      const box = await ta.boundingBox();
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await page.keyboard.press("Control+A");
+      await page.keyboard.type("Typed in the box ✓ עברית");
+      await page.waitForTimeout(400);
+    }
+    const typed = await env(page);
+    check("edit", "typing into the post-text box (native textarea) updates the card", typed.text.startsWith("Typed in the box"), { visible: vis, text: typed.text });
+    await cmd(page, "sheet:None");
+    await cmd(page, "clearEdits");
+    const restored = await env(page);
+    check("edit", "restore original", !restored.text.startsWith("Typed"), restored.text);
+  }
+
+  if (want("draft")) {
+    await page.evaluate(() => { window.__xps.postId = undefined; });
+    await cmd(page, "draft");
+    await page.waitForFunction(() => window.__xps && /^draft-/.test(window.__xps.postId ?? ""), null, { timeout: 30_000 });
+    await page.waitForTimeout(800);
+    await cmd(page, "edits:" + JSON.stringify({ text: "A post made from scratch.\nSecond line.", name: "Blank Test", handle: "blanktest", likes: 42 }));
+    await page.waitForTimeout(500);
+    await shot(page, "draft");
+    const x = await exportOnce(page, "png", 2);
+    const m = x.files?.length ? meta(x.files)[0] : {};
+    check("draft", "blank post renders and exports without a link", x.files?.length === 1 && /made by hand/.test(m.source ?? ""), { size: [x.width, x.height], source: m.source });
+  }
+
+  if (want("draw")) {
+    await page.evaluate(() => { window.__xps.postId = undefined; });
+    await cmd(page, `load:${POSTS.short}`);
+    await waitPost(page, POSTS.short);
+    await cmd(page, "prefs:" + JSON.stringify({ window: "none" }));
+    await cmd(page, "ann:[]");
+    await page.waitForTimeout(300);
+    const plain = await exportOnce(page, "png", 2);
+    if (plain.files?.[0]) { const f = plain.files[0].replace(/\.png$/, "-plain.png"); renameSync(plain.files[0], f); plain.files[0] = f; }
+    // Every tool, set directly (content coordinates, dp from the post's top-left).
+    const anns = [
+      { id: 1, kind: "Blur", pts: [20, 14, 330, 70] },
+      { id: 2, kind: "Pen", pts: [30, 120, 80, 140, 140, 118, 200, 150], color: 4293281869, size: 5 },
+      { id: 3, kind: "Highlighter", pts: [24, 100, 300, 100], color: 4294288676, size: 16 },
+      { id: 4, kind: "Arrow", pts: [380, 220, 300, 160], color: 4281378013, size: 5 },
+      { id: 5, kind: "Rect", pts: [16, 80, 470, 175], color: 4281378013, size: 4 },
+      { id: 6, kind: "Ellipse", pts: [360, 10, 470, 70], color: 4293281869, size: 4 },
+      { id: 7, kind: "Text", pts: [200, 190], color: 4293281869, size: 26, text: "Look! שלום" },
+      { id: 8, kind: "Step", pts: [450, 120], color: 4282361565, size: 16, text: "1" },
+      { id: 9, kind: "Sticker", pts: [60, 210], size: 44, text: "🔥" },
+    ];
+    await cmd(page, "ann:" + JSON.stringify(anns));
+    await page.waitForTimeout(800);
+    await shot(page, "draw-annotated-preview");
+    const ann = await exportOnce(page, "png", 2);
+    const m = meta(ann.files)[0];
+    // Blur region really blurred in the export: Laplacian energy of the name/handle area drops sharply.
+    const lap = (f) => Number(py(`from PIL import Image, ImageFilter\nimport sys\nim=Image.open(sys.argv[1]).convert('L')\nw,h=im.size\nimport json\nb=json.loads(sys.argv[2])\nr=im.crop(tuple(b)).filter(ImageFilter.FIND_EDGES)\nr=r.crop((3,3,r.size[0]-3,r.size[1]-3))\nd=sorted(r.getdata())\nprint(d[int(len(d)*0.995)])`, f, JSON.stringify(blurBox)));
+    var blurBox = [ann.contentX + 24 * 2, ann.contentY + 18 * 2, ann.contentX + 320 * 2, ann.contentY + 66 * 2];
+    const ePlain = lap(plain.files[0]);
+    const eAnn = lap(ann.files[0]);
+    check("draw", "annotations are in the export and the blur region is really blurred", ann.bytes !== plain.bytes && eAnn < ePlain * 0.3 && m.keys.includes("XPS-Annotated"), { strongEdgesPlain: ePlain, strongEdgesBlurred: eAnn, box: blurBox, file: ann.files[0] });
+    // Split export keeps the drawings too.
+    const sp = await exportOnce(page, "png", 1, true);
+    check("draw", "split export with drawings", sp.state === undefined && (sp.files?.length ?? 0) >= 1, { pages: sp.pages });
+    // Real touch drawing in the editor: pen stroke, then undo.
+    await cmd(page, "ann:[]");
+    await cmd(page, "draw:on");
+    await page.waitForTimeout(900);
+    await cmd(page, "drawTool:Pen");
+    await shot(page, "draw-editor");
+    const cdp = await page.context().newCDPSession(page);
+    const pts = [[120, 300], [160, 320], [200, 300], [240, 330], [280, 310]];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: pts[0][0], y: pts[0][1] }] });
+    for (const [x, y] of pts.slice(1)) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] }); await page.waitForTimeout(30); }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(400);
+    await cmd(page, "drawTool:Rect");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 100, y: 380 }] });
+    for (let i = 1; i <= 5; i++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 100 + i * 30, y: 380 + i * 12 }] }); await page.waitForTimeout(30); }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(500);
+    await shot(page, "draw-editor-touch");
+    const afterTouch = await env(page);
+    check("draw", "touch drawing adds strokes (pen + box)", afterTouch.anns === 2, afterTouch.anns);
+    await cmd(page, "draw:off");
+    await page.waitForTimeout(400);
+    await cmd(page, "ann:[]");
+    await cmd(page, "reset");
   }
 } finally {
   writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 1));

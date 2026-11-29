@@ -39,7 +39,7 @@ class ImageStore(private val api: Api) : ImageSource {
         val d = CompletableDeferred<Image?>()
         pending[url] = d
         val img = try {
-            val bytes = fetchBytes(api.media(url))
+            val bytes = if (url.startsWith("local:")) localBytes(url) ?: error("missing") else fetchBytes(api.media(url))
             Image.makeFromEncoded(bytes)
         } catch (e: Throwable) { null }
         if (img != null) {
@@ -57,6 +57,33 @@ class ImageStore(private val api: Api) : ImageSource {
     }
 
     fun isLoaded(url: String) = skia.containsKey(url)
+
+    /**
+     * Stores a picked image (an avatar) on this device: center-cropped to a [size] px square PNG in
+     * localStorage, so it survives reloads and never leaves the browser. Returns its "local:" key.
+     */
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+    fun putLocal(bytes: ByteArray, size: Int = 256): String? {
+        val src = runCatching { Image.makeFromEncoded(bytes) }.getOrNull() ?: return null
+        val side = minOf(src.width, src.height)
+        val n = minOf(size, side)
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(n, n)
+        surface.canvas.drawImageRect(
+            src, Rect.makeXYWH(((src.width - side) / 2).toFloat(), ((src.height - side) / 2).toFloat(), side.toFloat(), side.toFloat()),
+            Rect.makeWH(n.toFloat(), n.toFloat()), SamplingMode.LINEAR, Paint(), true,
+        )
+        val img = surface.makeImageSnapshot()
+        val png = img.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)?.bytes ?: return null
+        val key = "local:" + studio.xpost.platform.randomId(10)
+        studio.xpost.platform.storageSet("xps:img:$key", kotlin.io.encoding.Base64.encode(png))
+        skia[key] = img
+        ready[key] = img.toComposeImageBitmap()
+        return key
+    }
+
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+    private fun localBytes(key: String): ByteArray? =
+        studio.xpost.platform.storageGet("xps:img:$key")?.let { runCatching { kotlin.io.encoding.Base64.decode(it) }.getOrNull() }
 
     /** Dominant colors of an already loaded image, from a 48x48 downscale. */
     fun palette(url: String): PaletteInfo? {

@@ -20,6 +20,7 @@ import studio.xpost.style.SizeMode
 import studio.xpost.style.Themes
 import studio.xpost.style.Tone
 import studio.xpost.style.Wallpapers
+import studio.xpost.style.WindowKind
 import studio.xpost.style.averageColor
 import studio.xpost.style.hashString
 import studio.xpost.style.toLch
@@ -40,6 +41,14 @@ data class Prefs(
     val fontSize: Float? = null,
     val cardWidth: Float? = null,
     val padding: Float? = null,
+    /** Window frame id (see WindowKind); null = match the visitor's device. */
+    val window: String? = null,
+    val zoom: Float? = null,
+    val rotate: Float? = null,
+    val tiltX: Float? = null,
+    val tiltY: Float? = null,
+    /** Card font id (see CardFonts); null = automatic. */
+    val font: String? = null,
     val size: SizeMode = SizeMode.Auto,
     val show: Show = Show(),
     val format: String = "png",
@@ -51,13 +60,15 @@ data class Prefs(
     val appTheme: String = "system",
 ) {
     val isAuto: Boolean get() = theme == null && wallpaper == null && solid == null && gradient == null && tone == null && radius == null &&
-        shadow == null && grain == null && vignette == null && border == null && fontSize == null && cardWidth == null && padding == null && size == SizeMode.Auto
+        shadow == null && grain == null && vignette == null && border == null && fontSize == null && cardWidth == null && padding == null && size == SizeMode.Auto &&
+        window == null && zoom == null && rotate == null && tiltX == null && tiltY == null && font == null
 
     val exportFormat: Format get() = Format.entries.firstOrNull { it.ext == format || it.name.lowercase() == format } ?: Format.Png
 
     /** Clears every look/size override (content toggles and export settings stay). */
     fun resetLook() = copy(theme = null, wallpaper = null, solid = null, gradient = null, tone = null, radius = null, shadow = null,
-        grain = null, vignette = null, border = null, fontSize = null, cardWidth = null, padding = null, size = SizeMode.Auto)
+        grain = null, vignette = null, border = null, fontSize = null, cardWidth = null, padding = null, size = SizeMode.Auto,
+        window = null, zoom = null, rotate = null, tiltX = null, tiltY = null, font = null)
 
     companion object {
         private const val KEY = "xps:prefs:v1"
@@ -70,8 +81,8 @@ fun Color.argb(): Long = toArgb().toLong() and 0xFFFFFFFFL
 fun colorOf(argb: Long): Color = Color(argb.toInt())
 
 /** Look for this post: theme or Auto, then the user's overrides. */
-fun effectiveLook(post: Post, shape: ContentShape, palette: PaletteInfo, variation: Int, p: Prefs): Look {
-    val auto = AutoStyle.look(post.id, shape, palette, variation)
+fun effectiveLook(post: Post, shape: ContentShape, palette: PaletteInfo, variation: Int, p: Prefs, deviceHue: Float? = null): Look {
+    val auto = AutoStyle.look(post.id, shape, palette, variation, deviceHue)
     var look = p.theme?.let { Themes.get(it)?.build((hashString(post.id) ushr 9) + variation * 17) } ?: auto
     val hue = (look.backdrop as? Backdrop.Wall)?.palette?.colors?.getOrNull(1)?.toLch()?.h ?: look.colors.accent.toLch().h
     when {
@@ -98,12 +109,31 @@ fun effectiveLook(post: Post, shape: ContentShape, palette: PaletteInfo, variati
     return look
 }
 
-fun effectiveLayout(shape: ContentShape, p: Prefs): Layout {
+fun effectiveLayout(shape: ContentShape, p: Prefs, deviceWindow: WindowKind = WindowKind.None): Layout {
     val auto = AutoStyle.layout(shape)
     return Layout(
         size = p.size,
         cardWidth = p.cardWidth ?: auto.cardWidth,
         fontSize = p.fontSize ?: auto.fontSize,
         padding = p.padding,
+        window = WindowKind.of(p.window) ?: deviceWindow,
+        zoom = p.zoom ?: 1f,
+        rotate = p.rotate ?: 0f,
+        tiltX = p.tiltX ?: 0f,
+        tiltY = p.tiltY ?: 0f,
     )
+}
+
+/** The window frame that matches the visitor's OS ("Match my device"). */
+fun deviceWindowFor(os: String): WindowKind = when (os) {
+    "mac" -> WindowKind.Mac
+    "ios" -> WindowKind.Ios
+    "android" -> WindowKind.Android
+    "windows" -> WindowKind.Windows
+    "linux", "chromeos" -> WindowKind.Linux
+    else -> WindowKind.Mac
+}
+
+fun osLabel(os: String): String = when (os) {
+    "mac" -> "Mac"; "ios" -> "iPhone"; "android" -> "Android"; "windows" -> "Windows"; "linux" -> "Linux"; "chromeos" -> "ChromeOS"; else -> "your device"
 }

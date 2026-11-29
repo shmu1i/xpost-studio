@@ -60,6 +60,18 @@ class Session(private val api: Api, val images: ImageStore) {
     /** Loads the font chunks (emoji, symbols) the given text needs; set by the app. */
     var ensureGlyphs: suspend (String) -> Unit = {}
 
+    /** Opens a blank post made by hand (no network). */
+    suspend fun openDraft(id: String, avatar: String?) {
+        currentId = id
+        response = null; palette = null; error = null; embedded.clear(); loading = false
+        avatar?.let { images.load(it) }
+        palette = avatar?.let { images.palette(it) } ?: PaletteInfo(emptyList())
+        response = Drafts.base(id)
+    }
+
+    /** Re-derives the palette after the avatar was replaced by the user. */
+    fun recomputePalette(p: Post) { palette = computePalette(p) }
+
     suspend fun open(id: String) {
         if (id == currentId && response != null) return
         currentId = id
@@ -173,11 +185,12 @@ class Session(private val api: Api, val images: ImageStore) {
 }
 
 /** What the card draws for these settings. */
-fun buildDoc(r: TweetResponse, show: Show, embedded: Map<String, Post>): RenderDoc {
-    val post = r.post!!
+fun buildDoc(r: TweetResponse, show: Show, embedded: Map<String, Post>, edits: PostEdits? = null, annotations: List<studio.xpost.ui.card.Ann> = emptyList()): RenderDoc {
+    val post = r.post!!.edited(edits)
     val thread = r.thread?.takeIf { show.thread && it.items.size > 1 }?.items?.filter { it.id == post.id || it.id !in show.threadExcluded }
+        ?.map { if (it.id == post.id) it.copy(post = post) else it }
     val ancestors = if (thread == null && show.ancestors) r.ancestors.takeLast(show.ancestorCount.coerceAtLeast(0)) else emptyList()
-    return RenderDoc(post, ancestors, thread, embedded)
+    return RenderDoc(post, ancestors, thread, embedded, annotations)
 }
 
 fun shapeOf(doc: RenderDoc): ContentShape = ContentShape.of(doc.post, (doc.thread?.size ?: 0) + doc.ancestors.size)

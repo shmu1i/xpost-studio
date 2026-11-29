@@ -10,6 +10,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import studio.xpost.style.ensureContrast
+import studio.xpost.style.lch
+import studio.xpost.style.toLch
 
 // App chrome palette: a calm indigo-blue with soft neutral surfaces (original).
 private val Light = lightColorScheme(
@@ -46,6 +49,42 @@ private val Dark = darkColorScheme(
 
 fun appBackground(dark: Boolean): Color = if (dark) Dark.surface else Light.surface
 
+/** HCT-like tone (0..100, CIELAB L*) -> OKLab lightness. */
+private fun tone(t: Float) = (t + 16f) / 116f
+
+/**
+ * The app scheme with its accent families re-derived from [seed] (the OS accent color, when the
+ * browser exposes it). Surfaces stay neutral; every on-color is checked for 4.5:1 contrast.
+ */
+fun seededScheme(seed: Color, dark: Boolean): androidx.compose.material3.ColorScheme {
+    val h = seed.toLch().h
+    val c = seed.toLch().c.coerceIn(0.06f, 0.16f)
+    fun t(tt: Float, hue: Float = h, chroma: Float = c) = lch(tone(tt), chroma, hue)
+    fun on(fg: Color, bg: Color) = ensureContrast(fg, bg, 4.5f)
+    val base = if (dark) Dark else Light
+    return if (!dark) {
+        val p = t(40f); val pc = t(90f, chroma = c * 0.45f)
+        val s = t(40f, chroma = c * 0.3f); val sc = t(90f, chroma = c * 0.18f)
+        val te = t(40f, h + 60f, c * 0.6f); val tc = t(90f, h + 60f, c * 0.3f)
+        base.copy(
+            primary = p, onPrimary = on(Color.White, p), primaryContainer = pc, onPrimaryContainer = on(t(10f), pc),
+            secondary = s, onSecondary = on(Color.White, s), secondaryContainer = sc, onSecondaryContainer = on(t(10f, chroma = c * 0.3f), sc),
+            tertiary = te, onTertiary = on(Color.White, te), tertiaryContainer = tc, onTertiaryContainer = on(t(10f, h + 60f, c * 0.5f), tc),
+            surfaceTint = p,
+        )
+    } else {
+        val p = t(80f, chroma = c * 0.7f); val pc = t(30f)
+        val s = t(80f, chroma = c * 0.25f); val sc = t(30f, chroma = c * 0.25f)
+        val te = t(80f, h + 60f, c * 0.45f); val tc = t(30f, h + 60f, c * 0.5f)
+        base.copy(
+            primary = p, onPrimary = on(t(20f), p), primaryContainer = pc, onPrimaryContainer = on(t(90f, chroma = c * 0.45f), pc),
+            secondary = s, onSecondary = on(t(20f, chroma = c * 0.3f), s), secondaryContainer = sc, onSecondaryContainer = on(t(90f, chroma = c * 0.2f), sc),
+            tertiary = te, onTertiary = on(t(20f, h + 60f, c * 0.4f), te), tertiaryContainer = tc, onTertiaryContainer = on(t(90f, h + 60f, c * 0.3f), tc),
+            surfaceTint = p,
+        )
+    }
+}
+
 private fun Typography.withFamily(f: FontFamily): Typography {
     fun TextStyle.f() = copy(fontFamily = f)
     return copy(
@@ -57,11 +96,14 @@ private fun Typography.withFamily(f: FontFamily): Typography {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun XpsTheme(dark: Boolean, family: FontFamily?, content: @Composable () -> Unit) {
+fun XpsTheme(dark: Boolean, family: FontFamily?, seed: Color? = null, content: @Composable () -> Unit) {
+    val scheme = androidx.compose.runtime.remember(dark, seed) { if (seed != null) seededScheme(seed, dark) else if (dark) Dark else Light }
     MaterialExpressiveTheme(
-        colorScheme = if (dark) Dark else Light,
+        colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
         typography = if (family != null) Typography().withFamily(family) else Typography(),
-        content = content,
-    )
+    ) {
+        // Text without an explicit color takes LocalContentColor, which defaults to black: set it from the scheme.
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides scheme.onSurface, content = content)
+    }
 }

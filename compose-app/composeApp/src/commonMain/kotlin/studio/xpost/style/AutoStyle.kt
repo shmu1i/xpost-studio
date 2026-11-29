@@ -39,7 +39,11 @@ object AutoStyle {
     /** Pleasant fallback hues (OKLCH degrees) for posts without colorful images. */
     private val FALLBACK_HUES = listOf(255f, 230f, 290f, 330f, 25f, 60f, 150f, 195f)
 
-    fun look(postId: String, shape: ContentShape, palette: PaletteInfo, variation: Int): Look {
+    /**
+     * [deviceHue]: hue of the visitor's OS accent color, when the browser exposes it; used instead of
+     * the seeded fallback hue for posts without colorful images (default variation only).
+     */
+    fun look(postId: String, shape: ContentShape, palette: PaletteInfo, variation: Int, deviceHue: Float? = null): Look {
         val rng = Rng(hashString(postId) * 31 + variation * 7919)
         // 1. Mood (light / vivid / dark), biased by the images' overall lightness.
         val l = palette.avgLightness
@@ -54,7 +58,7 @@ object AutoStyle {
         val mood = if (variation == 0) moodWeights.maxBy { it.second }.first else rng.weighted(moodWeights)
 
         // 2. Hue: the images' most characterful color, else a seeded pleasant hue.
-        val seededHue = FALLBACK_HUES[((hashString(postId + (shape.lang ?: "")) ushr 3) + variation) % FALLBACK_HUES.size]
+        val seededHue = deviceHue?.takeIf { variation == 0 } ?: FALLBACK_HUES[((hashString(postId + (shape.lang ?: "")) ushr 3) + variation) % FALLBACK_HUES.size]
         val baseHue = palette.accent?.lab?.hue ?: seededHue
         val hue = if (variation == 0) baseHue else (baseHue + rng.pick(listOf(0f, 0f, 25f, -25f, 40f, 160f))) % 360f
 

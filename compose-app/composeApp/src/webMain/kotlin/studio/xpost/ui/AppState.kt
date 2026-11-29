@@ -28,8 +28,23 @@ import studio.xpost.platform.replaceUrl
 import studio.xpost.style.PaletteInfo
 import studio.xpost.ui.card.CardEnv
 import studio.xpost.ui.card.RenderDoc
+import studio.xpost.ui.card.Ann
+import studio.xpost.data.PostEdits
+import studio.xpost.data.EditStore
+import studio.xpost.data.AnnStore
+import studio.xpost.data.Drafts
+import studio.xpost.data.isDraft
+import studio.xpost.data.edited
+import studio.xpost.data.deviceWindowFor
+import studio.xpost.fonts.CardFont
+import studio.xpost.fonts.FontLoader
+import studio.xpost.style.WindowKind
+import studio.xpost.style.toLch
 
 enum class SheetKind { None, Customize, WhatToShow, Ready, About }
+
+/** Customize tabs, in order. */
+enum class Tab(val label: String) { Look("Look"), Background("Background"), Card("Card"), Frame("Frame"), Content("Text & content"), Size("Size & angle"), Edit("Edit post"), Export("Export") }
 
 @Stable
 class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: FontFamily.Resolver) {
@@ -52,7 +67,51 @@ class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: Fo
     var pressedAt by mutableFloatStateOf(0f)
     private var openJob: Job? = null
 
+    /** Visitor's OS and the matching window frame ("Match my device"). */
+    val os: String = studio.xpost.platform.detectOs()
+    val deviceWindow: WindowKind = deviceWindowFor(os)
+    /** OS accent color when the browser exposes a real one (see systemAccent). */
+    val accent: androidx.compose.ui.graphics.Color? = studio.xpost.platform.systemAccent()?.let { hexColor(it) }
+    private val deviceHue: Float? = accent?.toLch()?.takeIf { it.c > 0.04f }?.h
+
+    /** Full-screen drawing editor. */
+    var drawing by mutableStateOf(false)
+    /** The user's edits of the current post (or the whole content of a blank one). */
+    var edits by mutableStateOf<PostEdits?>(null)
+        private set
+    /** Drawings on the current post. */
+    var annotations by mutableStateOf<List<Ann>>(emptyList())
+        private set
+    /** Loaded optional fonts (state, so the card recomposes when one arrives). */
+    var cardFamily by mutableStateOf<FontFamily?>(null)
+    var monoFamily by mutableStateOf<FontFamily?>(null)
+
     val dark: Boolean get() = when (prefs.appTheme) { "dark" -> true; "light" -> false; else -> systemDark }
+
+    fun updateEdits(f: (PostEdits) -> PostEdits) {
+        val id = session.currentId ?: return
+        val e = f(edits ?: PostEdits())
+        edits = e
+        EditStore.put(id, e)
+    }
+
+    fun clearEdits() {
+        val id = session.currentId ?: return
+        edits = if (isDraft(id)) Drafts.starter() else null
+        EditStore.put(id, edits)
+    }
+
+    fun setAnnotations(list: List<Ann>) {
+        annotations = list
+        session.currentId?.let { AnnStore.put(it, list) }
+    }
+
+    /** Starts a blank post (no link needed). */
+    fun newDraft() {
+        val id = Drafts.newId()
+        EditStore.put(id, Drafts.starter())
+        open(id, push = true)
+    }
 
     fun updatePrefs(f: (Prefs) -> Prefs) {
         prefs = f(prefs)
@@ -75,9 +134,14 @@ class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: Fo
         if (push) pushUrl("?id=$id") else replaceUrl("?id=$id")
         variation = 0
         openJob?.cancel()
+        edits = EditStore.get(id) ?: if (isDraft(id)) Drafts.starter() else null
+        annotations = AnnStore.get(id)
         openJob = scope.launch {
-            session.open(id)
-            session.post?.let { recents = Recents.add(it) }
+            if (isDraft(id)) session.openDraft(id, edits?.avatar) else {
+                session.open(id)
+                edits?.avatar?.let { images.load(it) }
+            }
+            session.post?.let { recents = Recents.add(it.edited(edits)) }
         }
     }
 
@@ -94,14 +158,17 @@ class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: Fo
 
     fun doc(): RenderDoc? {
         val r = session.response ?: return null
-        return buildDoc(r, prefs.show, session.embedded)
+        return buildDoc(r, prefs.show, session.embedded, edits, annotations)
     }
+
+    /** The card font for the current choice (the base font until an optional one has loaded). */
+    private fun family(): FontFamily = if (CardFont.of(prefs.font) != null && CardFont.of(prefs.font) != CardFont.Inter) cardFamily ?: font else font
 
     fun env(doc: RenderDoc): CardEnv {
         val shape = shapeOf(doc)
         val palette = session.palette ?: PaletteInfo(emptyList())
-        val look = effectiveLook(doc.post, shape, palette, variation, prefs)
-        return CardEnv(look, effectiveLayout(shape, prefs), prefs.show, font, images)
+        val look = effectiveLook(doc.post, shape, palette, variation, prefs, deviceHue)
+        return CardEnv(look, effectiveLayout(shape, prefs, deviceWindow), prefs.show, family(), images, monoFamily)
     }
 
     /** Env for a style thumbnail: [themeId] null = Auto. */
@@ -109,7 +176,15 @@ class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: Fo
         val shape = shapeOf(doc)
         val palette = session.palette ?: PaletteInfo(emptyList())
         val p = prefs.resetLook().copy(theme = themeId)
-        return CardEnv(effectiveLook(doc.post, shape, palette, if (themeId == null) variation else 0, p), effectiveLayout(shape, p), prefs.show, font, images)
+        return CardEnv(effectiveLook(doc.post, shape, palette, if (themeId == null) variation else 0, p, deviceHue), effectiveLayout(shape, p, deviceWindow), prefs.show, font, images)
+    }
+
+    /** Loads the fonts the current settings need (card font, monospace for the terminal frame). */
+    suspend fun ensureFonts() {
+        val f = CardFont.of(prefs.font)
+        cardFamily = if (f != null && f != CardFont.Inter) FontLoader.cardFont(resolver, f) else null
+        val needMono = f == CardFont.Mono || (WindowKind.of(prefs.window) ?: deviceWindow) == WindowKind.Linux
+        if (needMono && monoFamily == null) monoFamily = FontLoader.cardFont(resolver, CardFont.Mono)
     }
 
     fun shuffle() {
@@ -119,3 +194,7 @@ class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: Fo
 
     fun recentsList(): List<Recent> = recents
 }
+
+/** "#rrggbb" -> Color. */
+fun hexColor(h: String): androidx.compose.ui.graphics.Color =
+    androidx.compose.ui.graphics.Color(0xFF000000L or h.removePrefix("#").toLong(16))

@@ -45,6 +45,10 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -111,7 +115,7 @@ fun EditorScreen(app: AppState) {
                             // progress stays smooth (the frame would otherwise be redrawn on every progress update).
                             SavingPlaceholder(fw, fh)
                         } else Crossfade(env.look to env.layout, animationSpec = tween(if (heavy) 0 else 220), label = "look") { (look, layout) ->
-                            FitPreview(doc, CardEnv(look, layout, env.show, env.font, env.images), Modifier.clip(RoundedCornerShape(6.dp)).clickable { app.viewerOpen = true }.semantics { contentDescription = "Preview — tap to view full size" })
+                            FitPreview(doc, env.copy(look = look, layout = layout), Modifier.clip(RoundedCornerShape(6.dp)).clickable { app.viewerOpen = true }.semantics { contentDescription = "Preview — tap to view full size" })
                         }
                         Spacer(Modifier.height(8.dp))
                         Text("Tap the picture to see it full size", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
@@ -131,7 +135,11 @@ private fun LoadingState() {
         ContainedLoadingIndicator(Modifier.size(72.dp))
         Spacer(Modifier.height(16.dp))
         Text("Designing your picture…", style = MaterialTheme.typography.titleMedium)
-        Text("Fetching the full post and its images", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        // A few light lines while the post loads (rotating, never blocking).
+        val lines = remember { listOf("Fetching the full post and its images", "Reading every word (no cutting corners)", "Picking colors that go with the avatar", "Counting the likes. All of them.") }
+        var i by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1800); i = (i + 1) % lines.size } }
+        Crossfade(lines[i], label = "loading-line") { Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) }
     }
 }
 

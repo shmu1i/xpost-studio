@@ -23,6 +23,16 @@ import studio.xpost.text.codePoints
  */
 class AppFonts(val card: FontFamily)
 
+/** Optional card fonts, downloaded when picked. Rubik and Frank Ruhl Libre include Hebrew; the others fall back to Noto Sans Hebrew. */
+enum class CardFont(val id: String, val label: String, val file: String?) {
+    Inter("inter", "Modern", null),
+    Rubik("rubik", "Rounded", "rubik"),
+    Serif("serif", "Classic serif", "frank_ruhl"),
+    Mono("mono", "Typewriter", "jetbrains_mono");
+
+    companion object { fun of(id: String?) = entries.firstOrNull { it.id == id } }
+}
+
 object FontLoader {
     private val loadedChunks = mutableSetOf<Int>()
 
@@ -42,6 +52,21 @@ object FontLoader {
         resolver.preload(hebrew)
         reportNum("fontsBaseMs", nowMs() - t0)
         AppFonts(inter)
+    }
+
+    private val families = mutableMapOf<CardFont, FontFamily>()
+
+    fun loaded(f: CardFont): FontFamily? = families[f]
+
+    /** Loads (once) and returns the family for [f]; null for the base font. */
+    suspend fun cardFont(resolver: FontFamily.Resolver, f: CardFont): FontFamily? = coroutineScope {
+        val file = f.file ?: return@coroutineScope null
+        families[f]?.let { return@coroutineScope it }
+        val (r, b) = listOf("regular", "bold").map { w -> async { Res.readBytes("files/fonts/${file}_$w.ttf") } }.awaitAll()
+        val fam = FontFamily(Font("${f.id}-400", r, FontWeight.Normal), Font("${f.id}-700", b, FontWeight.Bold))
+        resolver.preload(fam)
+        families[f] = fam
+        fam
     }
 
     /** Indices of emoji chunks needed to render [text]. */

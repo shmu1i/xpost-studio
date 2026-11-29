@@ -10,6 +10,9 @@ They are licensed under the SIL Open Font License, Version 1.1 — full text in 
 | Inter | Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) |
 | Noto Sans Hebrew | Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew) |
 | Noto Sans Math | Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math) |
+| Rubik | Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik) |
+| Frank Ruhl Libre | Copyright 2015 The Frank Ruhl Libre Project Authors (https://github.com/fontef/frankruhllibre) |
+| JetBrains Mono | Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) |
 
 Subsetting changes glyph coverage only; the fonts are not renamed for distribution under a Reserved Font Name.
 
