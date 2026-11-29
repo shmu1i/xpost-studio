@@ -27,13 +27,20 @@
       var path = location.pathname;
       if (/\/share\/?$/.test(path)) history.replaceState(null, "", path.replace(/share\/?$/, "") + location.search);
       var q = new URLSearchParams(location.search);
-      var raw = q.get("id") || q.get("url") || q.get("text") || q.get("title") || "";
+      var raw = q.get("id") || ""; if (!/^\s*\d{1,25}\s*$/.test(raw)) raw = ["id", "url", "text", "title"].map(function (k) { return q.get(k) || ""; }).join(" ");
       var m = /^\s*(\d{1,25})\s*$/.exec(raw) || /(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx|nitter)\.(?:com|net)\/(?:[^\/?#\s]+\/){1,3}?status(?:es)?\/(\d{1,25})/i.exec(raw);
       window.__xpsBootId = m ? m[1] : null;
       if (m) {
         var key = "/api/tweet/" + m[1] + "?quoteDepth=3&ancestors=20&thread=1";
         var base = q.get("api") || "";
-        window.__xpsPrefetch = { key: key, text: fetch(base + key).then(function (r) { if (!r.ok && r.status >= 500) throw new Error(r.status); return r.text(); }) };
+        var text = fetch(base + key).then(function (r) { if (!r.ok && r.status >= 500) throw new Error(r.status); return r.text(); });
+        window.__xpsPrefetch = { key: key, text: text };
+        // Warm the HTTP cache with the images that decide the look (avatar, first photo/cover) while the Wasm downloads.
+        text.then(function (t) {
+          var p = JSON.parse(t).post; if (!p) return;
+          var urls = [p.author && p.author.avatar, p.media && p.media[0] && p.media[0].url, p.article && p.article.coverImage && p.article.coverImage.url, p.card && p.card.image && p.card.image.url];
+          urls.forEach(function (u) { if (u) fetch(base + "/api/media?url=" + encodeURIComponent(u.replace("name=orig", "name=large"))).catch(function () {}); });
+        }).catch(function () {});
       }
       // Only a browser that will run the Wasm build should download it early.
       var gc = false;

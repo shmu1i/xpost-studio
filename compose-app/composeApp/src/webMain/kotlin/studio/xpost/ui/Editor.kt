@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -100,17 +101,23 @@ fun EditorScreen(app: AppState) {
             else -> {
                 val doc = app.doc()!!
                 val env = app.env(doc)
+                val (fw, fh) = remember(doc, env.look, env.layout) { app.export.previewSize(doc, env, 1f) }
                 Notices(app)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Crossfade(env.look to env.layout, animationSpec = tween(220), label = "look") { (look, layout) ->
+                        val heavy = fh > 3000
+                        if (heavy && app.export.busy) {
+                            // Very tall previews are expensive to redraw; while saving, show a light stand-in so the
+                            // progress stays smooth (the frame would otherwise be redrawn on every progress update).
+                            SavingPlaceholder(fw, fh)
+                        } else Crossfade(env.look to env.layout, animationSpec = tween(if (heavy) 0 else 220), label = "look") { (look, layout) ->
                             FitPreview(doc, CardEnv(look, layout, env.show, env.font, env.images), Modifier.clip(RoundedCornerShape(6.dp)).clickable { app.viewerOpen = true }.semantics { contentDescription = "Preview — tap to view full size" })
                         }
                         Spacer(Modifier.height(8.dp))
                         Text("Tap the picture to see it full size", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                     }
                 }
-                BasicPanel(app, doc)
+                BasicPanel(app, doc, fh.toFloat() / fw)
             }
         }
     }
@@ -183,6 +190,19 @@ private fun Notices(app: AppState) {
     }
 }
 
+@Composable
+private fun SavingPlaceholder(w: Int, h: Int) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxWidth().aspectRatioSafe(w.toFloat() / h).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHigh),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Text("Saving your picture…", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 48.dp))
+    }
+}
+
+private fun Modifier.aspectRatioSafe(r: Float) = aspectRatio(r.coerceAtLeast(0.01f))
+
 /** The frame laid out at its real size (dp) and scaled down to fit the available width. */
 @Composable
 fun FitPreview(doc: RenderDoc, env: CardEnv, modifier: Modifier = Modifier, maxScale: Float = 1f) {
@@ -197,7 +217,7 @@ fun FitPreview(doc: RenderDoc, env: CardEnv, modifier: Modifier = Modifier, maxS
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BasicPanel(app: AppState, doc: RenderDoc) {
+private fun BasicPanel(app: AppState, doc: RenderDoc, tallness: Float) {
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val ex = app.export
@@ -206,7 +226,7 @@ private fun BasicPanel(app: AppState, doc: RenderDoc) {
             StyleStrip(app, doc)
             Spacer(Modifier.height(12.dp))
             SizeChooser(app, Modifier.padding(horizontal = 16.dp))
-            TallHint(app, doc)
+            TallHint(app, tallness)
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
@@ -248,11 +268,9 @@ private fun BasicPanel(app: AppState, doc: RenderDoc) {
 }
 
 @Composable
-private fun TallHint(app: AppState, doc: RenderDoc) {
+private fun TallHint(app: AppState, tallness: Float) {
     val cs = MaterialTheme.colorScheme
-    val env = app.env(doc)
-    val (w, h) = remember(doc, env.look, env.layout) { app.export.previewSize(doc, env, 1f) }
-    if (h.toFloat() / w <= 3f) return
+    if (tallness <= 3f) return
     val on = app.prefs.split == true
     Spacer(Modifier.height(10.dp))
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(14.dp)).background(cs.tertiaryContainer)

@@ -187,7 +187,7 @@ internal fun CardText(text: AnnotatedString, style: TextStyle, modifier: Modifie
     BasicText(
         text, style = style, maxLines = maxLines, overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
         onTextLayout = { holder[0] = it },
-        modifier = modifier.textLines(cuts) { holder[0] },
+        modifier = modifier.textLines(cuts) { holder[0] }.cullOffscreen(LocalCullHeight.current),
     )
 }
 

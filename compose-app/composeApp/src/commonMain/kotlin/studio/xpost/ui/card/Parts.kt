@@ -90,7 +90,7 @@ internal fun MediaGrid(media: List<MediaItem>, compact: Boolean, radius: Dp? = n
 private fun Tile(item: MediaItem, modifier: Modifier, small: Boolean) {
     val env = LocalCard.current
     val bmp = env.images.bitmap(mediaUrl(item.url))
-    Box(modifier.background(mix(env.c.surface.copy(alpha = 1f), env.c.secondary, 0.18f))) {
+    Box(modifier.cullOffscreen(LocalCullHeight.current).background(mix(env.c.surface.copy(alpha = 1f), env.c.secondary, 0.18f))) {
         if (bmp != null) Image(BitmapPainter(bmp, filterQuality = FilterQuality.High), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (item.type != MediaType.Photo && env.show.playBadge) VideoBadges(item, small)
     }

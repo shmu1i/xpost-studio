@@ -104,8 +104,9 @@ object Exporter {
     }
 
     @Composable
-    private fun Provide(inp: RenderInputs, cuts: CutCollector?, backdrop: studio.xpost.style.BackdropPainter? = null, content: @Composable () -> Unit) {
+    private fun Provide(inp: RenderInputs, cuts: CutCollector?, backdrop: studio.xpost.style.BackdropPainter? = null, cull: Int? = null, content: @Composable () -> Unit) {
         CompositionLocalProvider(
+            studio.xpost.ui.card.LocalCullHeight provides cull,
             studio.xpost.style.LocalBackdropPainter provides backdrop,
             LocalFontFamilyResolver provides inp.resolver,
             LocalDates provides inp.dates,
@@ -161,7 +162,7 @@ object Exporter {
             GlBackdrop.deviceWidth = widthPx
             GlBackdrop.deviceHeight = sceneH
             ImageComposeScene(widthPx, sceneH, Density(scale, 1f), content = {
-                Provide(inp, null, GlBackdrop) {
+                Provide(inp, null, GlBackdrop, sceneH) {
                     Layout(content) { m, c ->
                         val p = m[0].measure(Constraints())
                         size[0] = p.width; size[1] = p.height
@@ -169,6 +170,7 @@ object Exporter {
                     }
                 }
             }).use { scene ->
+                val l0 = nowMs()
                 while (y < heightPx) {
                     yState.intValue = y
                     val h = min(stripH, heightPx - y)
@@ -183,10 +185,14 @@ object Exporter {
                     Stats.strips++
                     y += h
                     onProgress(y.toFloat() / heightPx)
+                    val d0 = nowMs()
                     delay(1) // let the browser paint and handle input between strips
+                    Stats.yielded += nowMs() - d0
                 }
+                Stats.loop += nowMs() - l0
             }
-            return Encoder.end(job)
+            val e0 = nowMs()
+            return Encoder.end(job).also { Stats.finish += nowMs() - e0 }
         } catch (e: Throwable) {
             throw e
         }
@@ -197,8 +203,12 @@ object Exporter {
 object Stats {
     var render = 0.0
     var handoff = 0.0
+    var gl = 0.0
+    var loop = 0.0
+    var yielded = 0.0
+    var finish = 0.0
     var strips = 0
-    fun reset() { render = 0.0; handoff = 0.0; strips = 0 }
+    fun reset() { render = 0.0; handoff = 0.0; gl = 0.0; loop = 0.0; yielded = 0.0; finish = 0.0; strips = 0 }
 }
 
 class WatermarkSpec(val exportId: String, val cellPx: Int, val align: Int)
@@ -315,7 +325,21 @@ object Splitter {
             slices += top until end
             top = end
         }
-        // Avoid a tiny last page: rebalance the last two when the tail is short.
+        // Avoid a tiny last page: rebalance the last two around a safe cut near their middle.
+        if (slices.size >= 2) {
+            val last = slices.last()
+            if (last.last - last.first + 1 < maxSlice * 0.4f) {
+                val a = slices[slices.size - 2].first
+                val end = last.last + 1
+                val mid = (a + end) / 2f
+                val c = cuts.filter { it > a && it < end && it - a <= maxSlice && end - it <= maxSlice }.minByOrNull { kotlin.math.abs(it - mid) }
+                if (c != null) {
+                    val cut = ceil(c).toInt()
+                    slices[slices.size - 2] = a until cut
+                    slices[slices.size - 1] = cut until end
+                }
+            }
+        }
         return slices to forced
     }
 

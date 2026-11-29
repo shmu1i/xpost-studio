@@ -65,7 +65,7 @@ object AutoStyle {
             calm[((hashString(postId) ushr 5) % calm.size)]
         } else rng.pick(candidates)
 
-        val wallPalette = makePalette(mood, hue, palette, rng, wall)
+        val wallPalette = makePalette(mood, pleasantHue(mood, hue), palette, rng, wall)
         val backdrop = Backdrop.Wall(wall.id, wallPalette, (hashString(postId) ushr 7) + variation * 131)
 
         // 4. Card tone, checked for contrast against the backdrop.
@@ -123,11 +123,18 @@ object AutoStyle {
         else -> Layout(cardWidth = 540f, fontSize = 20f)
     }
 
+    /** Dark olive/khaki and light chartreuse read as muddy or sickly; nudge those hues to warmer or cooler neighbours. */
+    fun pleasantHue(mood: Mood, h: Float): Float = when {
+        mood == Mood.Dark && h in 55f..135f -> if (h < 95f) 35f else 175f
+        mood == Mood.Vivid && h in 85f..125f -> if (h < 105f) 70f else 145f
+        else -> h
+    }
+
     fun makePalette(mood: Mood, hue: Float, info: PaletteInfo, rng: Rng, wall: Wallpaper): WallPalette {
         // Image hues (if any) drive the accents so the backdrop matches the photo/avatar.
         val imageHues = info.swatches.filter { it.lab.chroma > 0.04f && it.lab.l in 0.15f..0.95f }.map { it.lab.hue }
         val harmony = rng.pick(listOf(listOf(30f, -30f, 15f), listOf(35f, -40f, 160f), listOf(20f, 50f, -25f)))
-        fun h(i: Int): Float = imageHues.getOrNull(i)?.takeIf { hueDistance(it, hue) < 70f } ?: (hue + harmony[(i - 1).coerceIn(0, 2)])
+        fun h(i: Int): Float = pleasantHue(mood, imageHues.getOrNull(i)?.takeIf { hueDistance(it, hue) < 70f } ?: (hue + harmony[(i - 1).coerceIn(0, 2)]))
         val colors = when (mood) {
             Mood.Light -> if (wall.category == "Paper") listOf(
                 lch(0.965f, 0.012f, 85f), lch(0.9f, 0.05f, hue), lch(0.92f, 0.045f, h(1)), lch(0.9f, 0.04f, h(2)), lch(0.93f, 0.03f, h(3)),

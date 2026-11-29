@@ -47,7 +47,9 @@ object GlBackdrop : BackdropPainter {
             bmp.allocPixels(ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.OPAQUE))
             val pm = bmp.peekPixels() ?: run { bmp.close(); return@drawIntoCanvas }
             val uniforms = spec.uniforms(size.width, size.height).joinToString(",", "[", "]") { (k, v) -> "[\"$k\",[${v.joinToString(",")}]]" }
+            val g0 = studio.xpost.platform.nowMs()
             ok = glRender(spec.key, spec.source, uniforms, x0, y0, w, h, pm.addr, pm.rowBytes)
+            Stats.gl += studio.xpost.platform.nowMs() - g0
             pm.close()
             if (ok) {
                 bmp.notifyPixelsChanged()

@@ -72,9 +72,12 @@ fun App() {
         onPrefersDarkChange { app.systemDark = it }
         app.session.ensureGlyphs = { FontLoader.ensureGlyphs(resolver, it) }
         // Deep links: ?id=, ?url=, and the share target (?text= / ?url= / ?title=).
-        val incoming = queryParam("id") ?: queryParam("url") ?: queryParam("text") ?: queryParam("title")
+        val incoming = listOf("id", "url", "text", "title").firstNotNullOfOrNull { k -> queryParam(k)?.takeIf { it.isNotBlank() } }
         val id = incoming?.let(::parsePostId)
-        if (id != null) app.open(id, push = false) else if (incoming != null) { app.input = incoming; app.inputError = "That doesn't look like a link to a post." }
+        // Some apps share "text" plus a separate "url": look for a post link in all of them.
+        val all = listOf("id", "url", "text", "title").mapNotNull { queryParam(it) }.joinToString(" ")
+        val found = id ?: parsePostId(all)
+        if (found != null) app.open(found, push = false) else if (incoming != null) { app.input = incoming; app.inputError = "That doesn't look like a link to a post." }
         onPopState {
             val pid = queryParam("id")?.let(::parsePostId)
             if (pid == null) app.goHome(push = false) else app.open(pid, push = false)
@@ -131,6 +134,10 @@ private suspend fun automation(app: AppState) {
                     "sheet" -> app.sheet = SheetKind.valueOf(parts[1])
                     "tab" -> { app.sheet = SheetKind.Customize; app.customizeTab = parts[1].toInt() }
                     "home" -> app.goHome()
+                    "quotes" -> app.session.loadAllQuotes()
+                    "show" -> app.updatePrefs { it.copy(show = studio.xpost.data.json.decodeFromString(studio.xpost.style.Show.serializer(), cmd.substringAfter(':'))) }
+                    "reset" -> { app.variation = 0; app.updatePrefs { studio.xpost.data.Prefs() } }
+                    "state" -> report("state", "{\"quoteDepth\":${app.session.response?.quoteDepth},\"quoteLevels\":${app.session.post?.quoteLevels},\"truncAt\":${app.session.response?.quoteTruncatedAtDepth},\"look\":\"${app.doc()?.let { app.env(it).look.name }}\",\"wall\":\"${app.doc()?.let { (app.env(it).look.backdrop as? studio.xpost.style.Backdrop.Wall)?.id }}\",\"tone\":\"${app.doc()?.let { app.env(it).look.tone }}\",\"contrast\":${app.doc()?.let { studio.xpost.style.AutoStyle.bodyContrast(app.env(it).look) }}}")
                 }
                 report("cmdDone", cmd)
             } catch (e: Throwable) {

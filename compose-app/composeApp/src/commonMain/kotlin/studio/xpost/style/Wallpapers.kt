@@ -233,10 +233,14 @@ half4 main(float2 p) {
     float r2 = h21(id * 1.31 + 19.7 + iSeed);
     float3 base = palf(0.0);
     if (iVariant > 0.5) {
-        float d = length(f - 0.5);
-        float rad = 0.12 + 0.1 * vnoise(id * 0.35 + iSeed);
-        float a = 1.0 - smoothstep(rad - aa, rad + aa, d);
-        return finish(mix(base, mix(base, palf(1.0 + floor(r * 2.0)), 0.75), a), p);
+        // Soft, slightly irregular dots (jittered so the grid never reads as a hard pattern).
+        float2 jit = (float2(h21(id + 5.1), h21(id + 9.7)) - 0.5) * 0.3;
+        float d = length(f - 0.5 - jit);
+        float rad = 0.08 + 0.12 * vnoise(id * 0.35 + iSeed);
+        float a = 1.0 - smoothstep(rad - aa * 2.0, rad + aa * 2.0, d);
+        float3 tint = mix(base, palf(1.0 + floor(r * 3.0)), 0.45);
+        float3 wash = mix(base, palf(2.0), 0.25 * fbm(q * 2.0 + iSeed));
+        return finish(mix(wash, tint, a), p);
     }
     float3 bg = mix(base, palf(1.0 + floor(r * 4.0)), 0.35);
     float3 fg = mix(base, palf(1.0 + floor(wrap5(r * 13.0) * 0.8)), 0.8);

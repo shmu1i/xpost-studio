@@ -226,7 +226,7 @@ private fun CardTab(app: AppState) {
     Label("Card color")
     Connected(Tone.entries.map { it.label }, Tone.entries.indexOf(env.look.tone)) { i -> app.updatePrefs { it.copy(tone = Tone.entries[i]) } }
     Spacer(Modifier.height(18.dp))
-    SliderRow("Rounded corners", app.prefs.radius ?: env.look.radius, 0f..40f) { v -> app.updatePrefs { it.copy(radius = v) } }
+    SliderRow("Rounded corners", app.prefs.radius ?: env.look.radius, 0f..40f, format = { "${it.roundToInt()}" }) { v -> app.updatePrefs { it.copy(radius = v) } }
     SliderRow("Shadow", app.prefs.shadow ?: env.look.shadow, 0f..1f) { v -> app.updatePrefs { it.copy(shadow = v) } }
     ToggleRow("Thin outline", (app.prefs.border ?: env.look.border) > 0.05f) { v -> app.updatePrefs { it.copy(border = if (v) 0.6f else 0f) } }
 }
@@ -367,6 +367,9 @@ private fun AboutSheet(app: AppState) {
         )
         Spacer(Modifier.height(16.dp))
         Text("Posts and media belong to their authors. Not affiliated with X Corp.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(4.dp))
+        Text("Emoji graphics: Twemoji © Twitter, Inc. and contributors (CC-BY 4.0). Fonts: Inter and Noto (SIL Open Font License).",
+            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { studio.xpost.platform.openUrl("classic/") }) { Text("Open the classic editor") }
     }

@@ -1,0 +1,16 @@
+import { chromium } from "playwright-core";
+import { PHONE, findChrome } from "./app-test.mjs";
+const b = await chromium.launch({ executablePath: findChrome(), headless: true });
+const ctx = await b.newContext({ ...PHONE, serviceWorkers: "block" });
+const page = await ctx.newPage();
+const cdp = await ctx.newCDPSession(page);
+await cdp.send("Network.enable");
+await cdp.send("Network.emulateNetworkConditions", { offline: false, downloadThroughput: (9e6 / 8) * 0.9, uploadThroughput: (1.5e6 / 8) * 0.9, latency: 165 });
+const reqs = new Map(); const t0 = Date.now();
+cdp.on("Network.requestWillBeSent", (e) => reqs.set(e.requestId, { url: e.request.url.replace(/^https?:\/\/[^/]+/, ""), start: Date.now() - t0 }));
+cdp.on("Network.loadingFinished", (e) => { const r = reqs.get(e.requestId); if (r) { r.end = Date.now() - t0; r.kb = Math.round(e.encodedDataLength / 1024); } });
+await page.goto(process.env.BASE_URL + "/?id=2127055083405779211");
+await page.waitForFunction(() => window.__xps && window.__xps.cardShownMs, null, { timeout: 120000 });
+console.log(JSON.stringify(await page.evaluate(() => window.__xps)));
+for (const r of [...reqs.values()].sort((a, b) => a.start - b.start)) console.log(String(r.start).padStart(6), String(r.end).padStart(6), String(r.kb).padStart(6), r.url.slice(0, 90));
+await b.close();

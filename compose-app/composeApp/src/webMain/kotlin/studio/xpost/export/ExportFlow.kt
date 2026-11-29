@@ -152,6 +152,10 @@ class ExportFlow(private val app: AppState) {
             t["render+encode"] = nowMs() - t2
             t["mainRender"] = Stats.render
             t["mainHandoff"] = Stats.handoff
+            t["gpuBackdrop"] = Stats.gl
+            t["loop"] = Stats.loop
+            t["yielded"] = Stats.yielded
+            t["encoderFinish"] = Stats.finish
             t["strips"] = Stats.strips.toDouble()
             val zip = if (plan != null && (purpose == Purpose.Download || !canShareFiles())) zip(handles, "$base-pages.zip") else null
             t["total"] = nowMs() - t0

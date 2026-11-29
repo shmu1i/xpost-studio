@@ -2,6 +2,8 @@ package studio.xpost.ui.card
 
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -47,3 +49,17 @@ fun Modifier.textLines(c: CutCollector?, layout: () -> TextLayoutResult?): Modif
 }
 
 private fun LayoutCoordinates.keyOf(): Any = this
+
+/**
+ * Height (px) of the surface being rendered when exporting in strips; null on screen. Long
+ * content skips drawing nodes that are entirely outside the current strip (Compose itself
+ * draws every node, and a 50k px article would otherwise be re-drawn for every strip).
+ */
+val LocalCullHeight = androidx.compose.runtime.staticCompositionLocalOf<Int?> { null }
+
+fun Modifier.cullOffscreen(deviceHeight: Int?): Modifier = if (deviceHeight == null) this else drawWithContent {
+    val m = drawContext.canvas.nativeCanvas.localToDeviceAsMatrix33.mat
+    val top = m[5]
+    val bottom = top + size.height * m[4]
+    if (bottom >= -2f && top <= deviceHeight + 2f) drawContent()
+}

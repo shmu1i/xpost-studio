@@ -24,6 +24,9 @@ export function findChrome() {
   throw new Error("No Chromium found; set CHROME_PATH");
 }
 
+export const SHEET_IDS = ["20", "2127055083405779211", "2126562531678322893", "2126416975677292624", "2126803079291142450", "2127031070646530075",
+  "1604617643973124097", "2126958980073480231", "2124983125864489152", "2114063369888055631", "2015883857489522876", "2069465879696576844", "2122233780371083553", "2126013519640289727"];
+
 export const PHONE = {
   viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
   userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
@@ -73,7 +76,10 @@ export async function exportOnce(page, fmt, scale, split = false) {
   const r = JSON.parse(await xps(page, "export"));
   r.wallMs = Date.now() - t0;
   r.files = [];
-  for (const d of downloads) { const f = join(OUT, d.suggestedFilename()); await d.saveAs(f); r.files.push(f); }
+  for (const d of downloads) {
+    const name = d.suggestedFilename().replace(/(\.[a-z]+)$/, `-${fmt}-${scale}x$1`);
+    const f = join(OUT, name); await d.saveAs(f); r.files.push(f);
+  }
   return r;
 }
 
@@ -94,6 +100,21 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const { ctx, page } = await openApp(browser, `/?id=${id}`);
       await waitPost(page, id);
       results[id] = await exportOnce(page, fmt, Number(scale), split === "split");
+      await ctx.close();
+    } else if (MODE === "sheet") {
+      // Auto-style sheet: every post exported at the given scale with default (Auto) settings.
+      const ids = ARGS.length ? ARGS : SHEET_IDS;
+      const { ctx, page } = await openApp(browser, "/");
+      await waitXps(page, "appReadyMs");
+      for (const id of ids) {
+        const [pid, variation] = id.split("@");
+        await page.evaluate(() => { window.__xps.postId = undefined; });
+        await cmd(page, `load:${pid}`);
+        await waitPost(page, pid);
+        if (variation) { await cmd(page, `variation:${variation}`); await page.waitForTimeout(400); }
+        results[id] = await exportOnce(page, "png", Number(process.env.SCALE ?? 1));
+        console.log(id, results[id].width, results[id].height, results[id].timings?.total);
+      }
       await ctx.close();
     } else if (MODE === "home") {
       const { ctx, page, external } = await openApp(browser, "/");
