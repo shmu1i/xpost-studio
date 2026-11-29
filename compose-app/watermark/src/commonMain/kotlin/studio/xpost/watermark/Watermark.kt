@@ -25,8 +25,8 @@ object Watermark {
     // a bit less than brights (sRGB code values are perceptually coarser near black). Texture
     // (text, photos) masks a little more; measured robustness barely depends on it, PSNR does.
     // Tuned on real exports with `wm robustness` (internal vars so the CLI can override them).
-    internal var AMP_DARK = 0.95f
-    internal var AMP_BRIGHT = 1.15f
+    internal var AMP_DARK = 0.7f
+    internal var AMP_BRIGHT = 0.9f
     internal var AMP_TEXTURE = 1.6f
     internal var BUMP_FLOOR = 0.45f
 
