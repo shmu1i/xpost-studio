@@ -51,7 +51,8 @@ The site is one Cloudflare Pages project in advanced mode: static files plus the
 
 ### Routing and caching
 
-- `dist/_routes.json` (written by `scripts/build.mjs`) sends only `/api/*`, `/classic*` and `/admin*` to the Worker; everything else
+- `dist/_routes.json` (written by `scripts/build.mjs`) sends only `/api/*`, `/classic*`, `/admin*` and the Compose `.wasm`
+  files to the Worker (it serves their max-brotli `.wasm.br` copies, ~20% smaller than the CDN's own compression); everything else
   (the Compose app, hashed files) is served as static files with no Worker invocation.
   `/classic/assets/*` and `/admin/wm/*` are excluded too.
 - Unknown paths under `/` fall back to the Compose `index.html` (Pages' single-page-app mode: there
