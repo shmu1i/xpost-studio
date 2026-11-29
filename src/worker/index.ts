@@ -244,8 +244,31 @@ function withHeaders(res: Response, headers: Record<string, string>): Response {
   return out;
 }
 
+/**
+ * Compose Wasm files (content-hashed names): served from their max-brotli `.br` copy made at build
+ * time, which is ~20% smaller than the CDN's own compression. Falls back to the plain file.
+ */
+async function serveWasm(request: Request, env: Env, url: URL): Promise<Response | null> {
+  if (!/^\/(?:[0-9a-f]{16,}|skiko\.[0-9a-f]{8,})\.wasm$/.test(url.pathname)) return null;
+  if (!/\bbr\b/.test(request.headers.get("Accept-Encoding") ?? "")) return null;
+  const br = await env.ASSETS.fetch(new Request(new URL(url.pathname + ".br", url).toString(), { method: "GET" }));
+  if (!br.ok || !br.body) return null;
+  return new Response(request.method === "HEAD" ? null : br.body, {
+    headers: {
+      "Content-Type": "application/wasm",
+      "Content-Encoding": "br",
+      "Cache-Control": "public, max-age=31536000, immutable",
+      Vary: "Accept-Encoding",
+      ...SECURITY_HEADERS,
+    },
+    encodeBody: "manual",
+  });
+}
+
 async function serveStatic(request: Request, env: Env, url: URL): Promise<Response> {
   const { pathname } = url;
+  const wasm = await serveWasm(request, env, url);
+  if (wasm) return wasm;
   const app = SUB_APPS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
   if (!app) return env.ASSETS.fetch(request); // Compose app: SPA fallback is handled by the platform.
 

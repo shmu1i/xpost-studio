@@ -99,7 +99,8 @@ run(bin("esbuild"), [
 // Keep in sync with run_worker_first in wrangler.dev.jsonc (local Workers-mode dev).
 writeFileSync(join(DIST, "_routes.json"), JSON.stringify({
   version: 1,
-  include: ["/api/*", "/classic", "/classic/*", "/admin", "/admin/*"],
+  // The Compose Wasm files go through the Worker so it can serve their pre-compressed (max brotli) copies.
+  include: ["/api/*", "/classic", "/classic/*", "/admin", "/admin/*", ...readdirSync(DIST).filter((n) => /\.wasm$/.test(n) && existsSync(join(DIST, n + ".br"))).map((n) => "/" + n)],
   exclude: ["/classic/assets/*", "/admin/wm/*"],
 }, null, 2) + "\n");
 // No .assetsignore: Pages would publish it as a file. Pages never serves _worker.js/_routes.json;

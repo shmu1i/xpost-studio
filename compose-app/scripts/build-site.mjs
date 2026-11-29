@@ -13,6 +13,7 @@
 //    Hashed names depend only on file content, so unchanged files (skiko's wasm, fonts) keep their
 //    URL across deploys and the service worker keeps them cached.
 import { execFileSync, execSync } from "node:child_process";
+import zlib, { brotliCompressSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
@@ -34,7 +35,7 @@ if (!existsSync(join(dist, "index.html"))) throw new Error(`No Compose distribut
 mkdirSync(out, { recursive: true });
 // Drop outputs of earlier builds (hashed names change every build).
 for (const n of readdirSync(out)) {
-  if (/\.wasm$/.test(n) || ["fonts", "emoji", "wm", "composeResources"].includes(n)) rmSync(join(out, n), { recursive: true, force: true });
+  if (/\.wasm(\.br)?$/.test(n) || ["fonts", "emoji", "wm", "composeResources"].includes(n)) rmSync(join(out, n), { recursive: true, force: true });
 }
 
 const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
@@ -102,6 +103,13 @@ if (existsSync(join(wm, "xps-watermark.mjs"))) {
 } else console.warn("build-site: watermark module not built; exports will not be watermarked");
 
 const wasm = readdirSync(out).filter((n) => /^[0-9a-f]{16,}\.wasm$/.test(n));
+// Max-brotli copies of the Wasm files (~20% smaller than the CDN's on-the-fly brotli). The Pages
+// Worker serves them with Content-Encoding: br (see serveWasm in src/worker/index.ts).
+for (const n of readdirSync(out).filter((n) => /\.wasm$/.test(n))) {
+  const br = join(out, n + ".br");
+  if (existsSync(br) && statSync(br).mtimeMs >= statSync(join(out, n)).mtimeMs) continue;
+  writeFileSync(br, brotliCompressSync(readFileSync(join(out, n)), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_LGWIN]: 24, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: statSync(join(out, n)).size } }));
+}
 const baseFonts = ["inter_regular", "inter_bold", "noto_sans_hebrew_regular", "noto_sans_hebrew_bold"].map((f) => Object.entries(assets).find(([k]) => k.endsWith(`/fonts/${f}.ttf`))?.[1]).filter(Boolean);
 // Content-hashed files go to the service worker's long-lived cache; the rest to a per-build one.
 const precacheHashed = [...wasm, ...baseFonts];
