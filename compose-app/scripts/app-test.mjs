@@ -1,0 +1,111 @@
+// Drives the Compose app in headless Chromium at a 390x844 touch viewport.
+// Usage: node scripts/app-test.mjs <mode> [baseUrl]     (BASE_URL env also works; default http://localhost:8090)
+//   shot <id...>        screenshots of the editor for each post
+//   export <id> <fmt> <scale> [split]   export and save the file(s), print the result JSON
+//   sheet <id>          auto-style contact sheet: exports many posts at 1x and tiles them
+// Output: $OUT (default ./test-output/app). Results are printed as JSON.
+import { chromium } from "playwright-core";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const [, , MODE = "shot", ...ARGS] = process.argv;
+const BASE = (process.env.BASE_URL ?? "http://localhost:8090").replace(/\/$/, "");
+const OUT = process.env.OUT ?? join(process.cwd(), "test-output", "app");
+mkdirSync(OUT, { recursive: true });
+
+export function findChrome() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const cache = join(homedir(), ".cache", "ms-playwright");
+  for (const d of readdirSync(cache).filter((d) => d.startsWith("chromium-")).sort().reverse()) {
+    const p = join(cache, d, "chrome-linux64", "chrome");
+    if (existsSync(p)) return p;
+  }
+  throw new Error("No Chromium found; set CHROME_PATH");
+}
+
+export const PHONE = {
+  viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
+  userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+};
+
+export async function openApp(browser, path = "/", opts = {}) {
+  const ctx = await browser.newContext({ ...PHONE, acceptDownloads: true, permissions: ["clipboard-read", "clipboard-write"], ...opts });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+  page.on("console", (m) => (m.type() === "error" || m.text().startsWith("XPS")) && console.log("CONSOLE", m.type(), m.text().slice(0, 300)));
+  const external = [];
+  page.on("request", (r) => { const u = r.url(); if (!u.startsWith(BASE) && !u.startsWith("data:") && !u.startsWith("blob:")) external.push(u); });
+  await page.goto(BASE + path);
+  return { ctx, page, external };
+}
+
+export const xps = (page, key) => page.evaluate((k) => (window.__xps ?? {})[k], key);
+export async function waitXps(page, key, timeout = 90_000) {
+  await page.waitForFunction((k) => window.__xps && window.__xps[k] !== undefined, key, { timeout });
+  return xps(page, key);
+}
+export async function cmd(page, c) {
+  await page.evaluate(() => { if (window.__xps) { window.__xps.cmdDone = undefined; window.__xps.cmdError = undefined; } });
+  await page.evaluate((c) => { window.__xpsCmd = c; }, c);
+  await page.waitForFunction(() => window.__xps && (window.__xps.cmdDone !== undefined || window.__xps.cmdError !== undefined), null, { timeout: 600_000 });
+  const err = await xps(page, "cmdError");
+  if (err) throw new Error(err);
+}
+
+/** Waits until the post is shown and all images are in (palette computed). */
+export async function waitPost(page, id) {
+  await page.waitForFunction((id) => window.__xps && window.__xps.postId === id, id, { timeout: 90_000 });
+  await page.waitForTimeout(1200);
+}
+
+export async function exportOnce(page, fmt, scale, split = false) {
+  await page.evaluate(() => { window.__xps.exportState = undefined; window.__xps.export = undefined; });
+  const downloads = [];
+  const onDl = (d) => downloads.push(d);
+  page.on("download", onDl);
+  const t0 = Date.now();
+  await cmd(page, `export:${fmt}:${scale}${split ? ":split" : ":single"}`);
+  const state = await xps(page, "exportState");
+  await page.waitForTimeout(800);
+  page.off("download", onDl);
+  if (state !== "done") return { state };
+  const r = JSON.parse(await xps(page, "export"));
+  r.wallMs = Date.now() - t0;
+  r.files = [];
+  for (const d of downloads) { const f = join(OUT, d.suggestedFilename()); await d.saveAs(f); r.files.push(f); }
+  return r;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ["--enable-precise-memory-info"] });
+  const results = {};
+  try {
+    if (MODE === "shot") {
+      for (const id of ARGS) {
+        const { ctx, page, external } = await openApp(browser, `/?id=${id}`);
+        await waitPost(page, id);
+        await page.screenshot({ path: join(OUT, `editor-${id}.png`) });
+        results[id] = { external, timings: await page.evaluate(() => window.__xps) };
+        await ctx.close();
+      }
+    } else if (MODE === "export") {
+      const [id, fmt = "png", scale = "2", split] = ARGS;
+      const { ctx, page } = await openApp(browser, `/?id=${id}`);
+      await waitPost(page, id);
+      results[id] = await exportOnce(page, fmt, Number(scale), split === "split");
+      await ctx.close();
+    } else if (MODE === "home") {
+      const { ctx, page, external } = await openApp(browser, "/");
+      await waitXps(page, "appReadyMs");
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: join(OUT, "home.png") });
+      results.home = { external, xps: await page.evaluate(() => window.__xps) };
+      await ctx.close();
+    }
+  } finally {
+    console.log(JSON.stringify(results, null, 1));
+    writeFileSync(join(OUT, `results-${MODE}.json`), JSON.stringify(results, null, 1));
+    await browser.close();
+  }
+}

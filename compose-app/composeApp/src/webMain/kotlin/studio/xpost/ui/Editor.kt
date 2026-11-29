@@ -1,0 +1,365 @@
+package studio.xpost.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import studio.xpost.export.Purpose
+import studio.xpost.platform.nowMs
+import studio.xpost.platform.vibrate
+import studio.xpost.style.SizeMode
+import studio.xpost.style.Themes
+import studio.xpost.style.backdropBrush
+import studio.xpost.ui.card.CardEnv
+import studio.xpost.ui.card.PostFrame
+import studio.xpost.ui.card.RenderDoc
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun EditorScreen(app: AppState) {
+    val cs = MaterialTheme.colorScheme
+    val s = app.session
+    Column(Modifier.fillMaxSize().background(cs.surface)) {
+        TopAppBar(
+            title = { Text(s.post?.let { "@" + it.author.handle } ?: "Loading…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { IconButton(onClick = { app.goHome() }) { Icon(AppIcons.Back, "Back") } },
+            actions = {
+                if (s.response != null) TextButton(onClick = { app.sheet = SheetKind.WhatToShow }) {
+                    Icon(AppIcons.Eye, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("What to show")
+                }
+                ThemeToggle(app)
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.surface),
+        )
+        val r = s.response
+        when {
+            s.error != null && r == null -> ErrorState(app, s.error!!)
+            r == null -> LoadingState()
+            else -> {
+                val doc = app.doc()!!
+                val env = app.env(doc)
+                Notices(app)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Crossfade(env.look to env.layout, animationSpec = tween(220), label = "look") { (look, layout) ->
+                            FitPreview(doc, CardEnv(look, layout, env.show, env.font, env.images), Modifier.clip(RoundedCornerShape(6.dp)).clickable { app.viewerOpen = true }.semantics { contentDescription = "Preview — tap to view full size" })
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("Tap the picture to see it full size", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                    }
+                }
+                BasicPanel(app, doc)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadingState() {
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+        ContainedLoadingIndicator(Modifier.size(72.dp))
+        Spacer(Modifier.height(16.dp))
+        Text("Designing your picture…", style = MaterialTheme.typography.titleMedium)
+        Text("Fetching the full post and its images", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ErrorState(app: AppState, msg: String) {
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(AppIcons.Warning, null, tint = cs.error, modifier = Modifier.size(40.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(msg, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = { app.goHome() }, shapes = ButtonDefaults.shapes()) { Text("Try another link") }
+            Button(onClick = { val id = app.session.currentId; if (id != null) { app.session.clear(); app.open(id, push = false) } }, shapes = ButtonDefaults.shapes()) { Text("Try again") }
+        }
+    }
+}
+
+/** Truncation warnings, API notes, and the "more quotes" action. */
+@Composable
+private fun Notices(app: AppState) {
+    val r = app.session.response ?: return
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val post = r.post ?: return
+    val lines = buildList {
+        if (r.truncated) add("The text of this post is incomplete — only a shortened copy was available. The picture marks where it stops.")
+        else if (r.possiblyTruncated) add("The text of this post may be incomplete (loaded from a backup source).")
+        if (r.articleTruncated) add("Only the article's preview could be loaded, not its full text.")
+        r.warnings.filter { w -> !w.contains("TRUNCATED", true) || !r.truncated }.forEach { add(it) }
+    }.distinct()
+    val moreQuotes = r.quoteTruncatedAtDepth != null && r.quoteDepth < 10 && app.prefs.show.quotes
+    if (lines.isEmpty() && !moreQuotes) return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (l in lines.take(3)) {
+            Surface(color = cs.errorContainer, shape = RoundedCornerShape(14.dp)) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AppIcons.Warning, null, tint = cs.onErrorContainer, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(l, style = MaterialTheme.typography.bodySmall, color = cs.onErrorContainer)
+                }
+            }
+        }
+        if (moreQuotes) {
+            Surface(color = cs.secondaryContainer, shape = RoundedCornerShape(14.dp)) {
+                Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("This post quotes more posts than shown.", style = MaterialTheme.typography.bodySmall, color = cs.onSecondaryContainer, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { scope.launch { app.session.loadAllQuotes() } }, enabled = !app.session.loadingMoreQuotes) {
+                        Text(if (app.session.loadingMoreQuotes) "Loading…" else "Show all quotes")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The frame laid out at its real size (dp) and scaled down to fit the available width. */
+@Composable
+fun FitPreview(doc: RenderDoc, env: CardEnv, modifier: Modifier = Modifier, maxScale: Float = 1f) {
+    Layout(content = { PostFrame(doc, env) }, modifier = modifier) { m, c ->
+        val p = m[0].measure(Constraints())
+        val s = if (c.hasBoundedWidth) min(maxScale, c.maxWidth.toFloat() / p.width) else 1f
+        layout((p.width * s).roundToInt(), (p.height * s).roundToInt()) {
+            p.placeWithLayer(0, 0) { scaleX = s; scaleY = s; transformOrigin = TransformOrigin(0f, 0f) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun BasicPanel(app: AppState, doc: RenderDoc) {
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val ex = app.export
+    Surface(color = cs.surfaceContainerLow, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 2.dp) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 14.dp, bottom = 12.dp)) {
+            StyleStrip(app, doc)
+            Spacer(Modifier.height(12.dp))
+            SizeChooser(app, Modifier.padding(horizontal = 16.dp))
+            TallHint(app, doc)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = { vibrate(8); app.sheet = SheetKind.Customize }, modifier = Modifier.height(56.dp), shapes = ButtonDefaults.shapes(),
+                    contentPadding = TIGHT,
+                ) { Icon(AppIcons.Tune, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Customize") }
+                FilledTonalButton(
+                    onClick = {
+                        vibrate(10)
+                        if (!ex.busy) {
+                            ex.startCopy { res -> if (res.startsWith("error") || res == "unsupported") app.snackbar = "Couldn't copy here — use Save instead" }
+                            scope.launch { ex.run(Purpose.Copy) }
+                        }
+                    },
+                    modifier = Modifier.height(56.dp), enabled = !ex.busy, shapes = ButtonDefaults.shapes(), contentPadding = TIGHT,
+                ) { Icon(AppIcons.Copy, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Copy") }
+                Button(
+                    onClick = {
+                        vibrate(12)
+                        val tap = nowMs()
+                        if (!ex.busy) scope.launch { ex.run(Purpose.Save, tap) }
+                    },
+                    modifier = Modifier.weight(1f).height(56.dp).semantics { contentDescription = "Save picture" }, shapes = ButtonDefaults.shapes(),
+                    contentPadding = TIGHT,
+                ) {
+                    if (ex.busy) Text("${(ex.progress * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
+                    else { Icon(AppIcons.Save, null, Modifier.size(22.dp)); Spacer(Modifier.width(8.dp)); Text("Save", style = MaterialTheme.typography.titleMedium) }
+                }
+            }
+            AnimatedVisibility(ex.busy) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    LinearWavyProgressIndicator(progress = { ex.progress }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(4.dp))
+                    Text(ex.label, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TallHint(app: AppState, doc: RenderDoc) {
+    val cs = MaterialTheme.colorScheme
+    val env = app.env(doc)
+    val (w, h) = remember(doc, env.look, env.layout) { app.export.previewSize(doc, env, 1f) }
+    if (h.toFloat() / w <= 3f) return
+    val on = app.prefs.split == true
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(14.dp)).background(cs.tertiaryContainer)
+        .clickable { app.updatePrefs { it.copy(split = !on) } }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (on) "Saving as several pages (easier to scroll through)" else "This one is tall. Save it as several pages?",
+            style = MaterialTheme.typography.bodySmall, color = cs.onTertiaryContainer, modifier = Modifier.weight(1f),
+        )
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = { v -> app.updatePrefs { it.copy(split = v) } })
+    }
+}
+
+/** Auto + quick themes as live mini previews, plus Shuffle. */
+@Composable
+fun StyleStrip(app: AppState, doc: RenderDoc) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ShuffleTile(app)
+        val autoSelected = app.prefs.theme == null && app.prefs.isAutoBackdrop()
+        StyleThumb(app.envFor(doc, null), "Auto", autoSelected) { vibrate(8); app.updatePrefs { it.copy(theme = null, wallpaper = null, solid = null, gradient = null, tone = null) } }
+        for (id in Themes.quick) {
+            val t = Themes.get(id) ?: continue
+            StyleThumb(app.envFor(doc, id), t.name, app.prefs.theme == id && app.prefs.isAutoBackdrop()) {
+                vibrate(8); app.updatePrefs { it.copy(theme = id, wallpaper = null, solid = null, gradient = null, tone = null) }
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+    }
+}
+
+private fun studio.xpost.data.Prefs.isAutoBackdrop() = wallpaper == null && solid == null && gradient == null && tone == null
+
+@Composable
+private fun ShuffleTile(app: AppState) {
+    val cs = MaterialTheme.colorScheme
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+        Box(
+            Modifier.size(64.dp, 80.dp).clip(RoundedCornerShape(16.dp)).background(cs.secondaryContainer)
+                .clickable { vibrate(10); app.shuffle() }.semantics { contentDescription = "Shuffle style" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(AppIcons.Shuffle, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(28.dp)) }
+        Spacer(Modifier.height(4.dp))
+        Text("Shuffle", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+/** A tiny picture of a look: its backdrop and a card with text lines (cheap; no real layout). */
+@Composable
+fun StyleThumb(env: CardEnv, label: String, selected: Boolean, w: Dp = 64.dp, h: Dp = 80.dp, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val look = env.look
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(w)) {
+        Box(
+            Modifier.size(w, h).clip(RoundedCornerShape(16.dp))
+                .border(if (selected) 3.dp else 1.dp, if (selected) cs.primary else cs.outlineVariant, RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick).semantics { contentDescription = "Style $label" + if (selected) " (selected)" else "" },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                // Draw the backdrop as if it were a 1080x1350 frame scaled down, so patterns read the same as the real one.
+                val unit = size.width / 540f
+                drawRect(backdropBrush(look.backdrop, look, unit))
+                val cw = size.width * 0.72f
+                val ch = size.height * 0.5f
+                val o = Offset((size.width - cw) / 2, (size.height - ch) / 2)
+                val r = CornerRadius(look.radius * unit * 0.9f)
+                if (look.shadow > 0.05f) drawRoundRect(look.shadowTint.copy(alpha = 0.18f * look.shadow), o + Offset(0f, 2.dp.toPx()), Size(cw, ch), r)
+                drawRoundRect(look.colors.surface, o, Size(cw, ch), r)
+                val pad = cw * 0.12f
+                drawCircle(look.colors.secondary.copy(alpha = 0.6f), cw * 0.07f, o + Offset(pad + cw * 0.07f, pad + cw * 0.07f))
+                val lineH = ch * 0.07f
+                for (i in 0 until 3) {
+                    val lw = (cw - pad * 2) * (if (i == 2) 0.55f else 1f)
+                    drawRoundRect(look.colors.text.copy(alpha = 0.75f), o + Offset(pad, pad + cw * 0.2f + i * lineH * 1.9f), Size(lw, lineH), CornerRadius(lineH / 2))
+                }
+                drawRoundRect(look.colors.accent, o + Offset(pad, ch - pad - lineH), Size(cw * 0.22f, lineH), CornerRadius(lineH / 2))
+            }
+            if (selected) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp).clip(RoundedCornerShape(10.dp)).background(cs.primary), contentAlignment = Alignment.Center) {
+                Icon(AppIcons.Check, null, tint = cs.onPrimary, modifier = Modifier.size(14.dp))
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, fontWeight = if (selected) FontWeight.Bold else null)
+    }
+}
+
+private val QUICK_SIZES = listOf(SizeMode.Auto to AppIcons.Sparkle, SizeMode.Square to AppIcons.Square, SizeMode.Story to AppIcons.Story, SizeMode.Wide to AppIcons.Wide)
+private val TIGHT = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun SizeChooser(app: AppState, modifier: Modifier = Modifier, options: List<Pair<SizeMode, ImageVector>> = QUICK_SIZES) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        options.forEachIndexed { i, (mode, icon) ->
+            ToggleButton(
+                checked = app.prefs.size == mode,
+                onCheckedChange = { vibrate(6); app.updatePrefs { it.copy(size = mode) } },
+                modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = "Size ${mode.label}" },
+                shapes = when (i) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+            ) {
+                if (mode == SizeMode.Auto) { Icon(icon, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)) }
+                Text(mode.label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}

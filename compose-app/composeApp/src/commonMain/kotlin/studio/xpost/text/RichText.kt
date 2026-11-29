@@ -6,6 +6,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withStyle
 import studio.xpost.model.Segment
@@ -50,7 +51,7 @@ private class Piece(val seg: Segment, val text: String)
  * starts with "@user" to LTR. Entity-only lines inherit the post's direction.
  * Entities are wrapped in FSI…PDI so "@jack" stays "@jack" inside RTL text.
  */
-fun toParagraphs(segments: List<Segment>, accent: Color): List<Paragraph> {
+fun toParagraphs(segments: List<Segment>, accent: Color, fallback: TextDirection? = null): List<Paragraph> {
     val paras = mutableListOf(mutableListOf<Piece>())
     for (seg in segments) {
         seg.text.split('\n').forEachIndexed { i, part ->
@@ -59,7 +60,7 @@ fun toParagraphs(segments: List<Segment>, accent: Color): List<Paragraph> {
         }
     }
     val plain = segments.filter { it.kind == SegmentKind.Text }.joinToString("") { it.text }
-    val base = firstStrong(plain) ?: firstStrong(segments.joinToString("") { it.text }) ?: TextDirection.Ltr
+    val base = firstStrong(plain) ?: firstStrong(segments.joinToString("") { it.text }) ?: fallback ?: TextDirection.Ltr
     return paras.map { pieces ->
         val dir = firstStrong(pieces.filter { it.seg.kind == SegmentKind.Text }.joinToString("") { it.text }) ?: base
         val text = buildAnnotatedString {
@@ -68,6 +69,7 @@ fun toParagraphs(segments: List<Segment>, accent: Color): List<Paragraph> {
                     fontWeight = if (p.seg.bold) FontWeight.Bold else null,
                     fontStyle = if (p.seg.italic) FontStyle.Italic else null,
                     color = if (p.seg.kind == SegmentKind.Text) Color.Unspecified else accent,
+                    textDecoration = if (p.seg.strikethrough) TextDecoration.LineThrough else null,
                 )
                 withStyle(style) {
                     if (p.seg.kind == SegmentKind.Text) append(p.text) else { append(FSI); append(p.text); append(PDI) }
@@ -87,3 +89,6 @@ fun codePoints(s: String): Sequence<Int> = sequence {
         i += if (cp >= 0x10000) 2 else 1
     }
 }
+
+/** Base direction of a plain string (first strong character), defaulting to LTR. */
+fun directionOf(s: String, fallback: TextDirection = TextDirection.Ltr): TextDirection = firstStrong(s) ?: fallback

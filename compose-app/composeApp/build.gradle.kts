@@ -38,13 +38,10 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.resources)
             implementation(libs.material3)
-            implementation(libs.coil.compose)
-            implementation(libs.coil.network.ktor3)
-            implementation(libs.ktor.client.core)
             implementation(libs.kotlinx.serialization.json)
+            implementation(project(":watermark"))
         }
         webMain.dependencies {
-            implementation(libs.ktor.client.js)
             implementation(libs.kotlinx.browser)
         }
         all {

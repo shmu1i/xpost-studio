@@ -2,29 +2,100 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FBF8FF">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="description" content="Turn any post from X into a beautiful picture. Paste a link, save the image. Long posts, threads and articles are always shown in full.">
+  <meta name="theme-color" content="#FAF9FD">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="XPost Studio">
   <title>XPost Studio</title>
-  <link rel="icon" href="data:,">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <!--XPS:PRELOAD-->
+  <script>
+    // Runs before anything else: theme, share-target URL cleanup, and the post prefetch, so the
+    // API answer is (usually) already here when the app starts.
+    (function () {
+      var d = document.documentElement;
+      var dark = false;
+      try {
+        var p = JSON.parse(localStorage.getItem("xps:prefs:v1") || "{}");
+        dark = p.appTheme === "dark" || (p.appTheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+      } catch (e) {}
+      d.className = dark ? "dark" : "light";
+      var path = location.pathname;
+      if (/\/share\/?$/.test(path)) history.replaceState(null, "", path.replace(/share\/?$/, "") + location.search);
+      var q = new URLSearchParams(location.search);
+      var raw = q.get("id") || q.get("url") || q.get("text") || q.get("title") || "";
+      var m = /^\s*(\d{1,25})\s*$/.exec(raw) || /(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx|nitter)\.(?:com|net)\/(?:[^\/?#\s]+\/){1,3}?status(?:es)?\/(\d{1,25})/i.exec(raw);
+      window.__xpsBootId = m ? m[1] : null;
+      if (m) {
+        var key = "/api/tweet/" + m[1] + "?quoteDepth=3&ancestors=20&thread=1";
+        var base = q.get("api") || "";
+        window.__xpsPrefetch = { key: key, text: fetch(base + key).then(function (r) { if (!r.ok && r.status >= 500) throw new Error(r.status); return r.text(); }) };
+      }
+      // Only a browser that will run the Wasm build should download it early.
+      var gc = false;
+      try { gc = WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,8,2,95,1,120,0,96,0,0,3,3,2,1,1,10,14,2,6,0,6,64,25,11,11,5,0,208,112,26,11,0,45,4,110,97,109,101,1,15,2,0,5,102,117,110,99,48,1,5,102,117,110,99,49,4,8,1,0,5,116,121,112,101,48,10,11,1,0,1,0,6,102,105,101,108,100,48])); } catch (e) {}
+      window.__xpsWasmGC = gc;
+      var early = gc ? (window.__xpsWasmPreload || []) : [];
+      for (var i = 0; i < early.length; i++) {
+        var l = document.createElement("link"); l.rel = "preload"; l.as = "fetch"; l.crossOrigin = "anonymous"; l.href = early[i];
+        document.head.appendChild(l);
+      }
+    })();
+  </script>
   <style>
-    html, body { margin: 0; height: 100%; background: #FBF8FF; overscroll-behavior: none; }
-    #boot { position: fixed; inset: 0; display: grid; place-items: center; font: 600 16px system-ui, sans-serif; color: #3B5BA9; }
-    #boot .dot { width: 48px; height: 48px; border-radius: 50%; background: #D9E2FF; animation: p 1s ease-in-out infinite alternate; }
-    @keyframes p { to { transform: scale(.6); background: #3B5BA9; } }
-    #unsupported { display: none; padding: 24px; font: 16px system-ui, sans-serif; }
+    :root { --bg: #FAF9FD; --fg: #1B1B1F; --muted: #46464F; --field: #E8E7ED; --line: #C7C5D0; --brand: #3B57A6; --on-brand: #fff; --card: #fff; }
+    .dark { --bg: #121317; --fg: #E4E2E8; --muted: #C7C5D0; --field: #292A2F; --line: #46464F; --brand: #B5C4FF; --on-brand: #1B2D6B; --card: #1F1F24; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+    body { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    #boot { position: fixed; inset: 0; z-index: 2; background: var(--bg); padding: max(8px, env(safe-area-inset-top)) 20px 0; box-sizing: border-box; transition: opacity .22s ease; }
+    #boot.gone { opacity: 0; pointer-events: none; }
+    #boot .wrap { max-width: 560px; margin: 0 auto; }
+    #boot .bar { display: flex; align-items: center; gap: 10px; height: 48px; font-weight: 700; }
+    #boot .logo { width: 32px; height: 32px; border-radius: 10px; background: var(--brand); }
+    #boot h1 { font-size: 28px; line-height: 1.2; margin: 36px 0 8px; }
+    #boot p { color: var(--muted); margin: 0 0 24px; font-size: 17px; }
+    #boot .field { height: 64px; border-radius: 28px; background: var(--field); border: 1px solid var(--line); }
+    #boot .btn { height: 60px; border-radius: 30px; background: var(--brand); margin-top: 14px; opacity: .9; }
+    #boot .card { margin: 20px auto 0; max-width: 360px; height: 420px; border-radius: 24px; background: var(--card); box-shadow: 0 10px 40px rgba(0,0,0,.08);
+      background-image: linear-gradient(90deg, transparent, rgba(127,127,127,.08), transparent); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+    #boot .hint { text-align: center; color: var(--muted); margin-top: 18px; font-size: 15px; }
+    @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    @media (prefers-reduced-motion: reduce) { #boot .card { animation: none; } }
+    #unsupported { display: none; padding: 24px; }
+    /* Native inputs laid over the Compose canvas (see HtmlInput.kt). */
+    .xps-input { position: fixed; z-index: 10; box-sizing: border-box; margin: 0; padding: 0 4px; border: 0; outline: 0; background: transparent;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; visibility: hidden; caret-color: var(--brand); }
+    .xps-input::placeholder { color: var(--ph, #777); opacity: 1; }
   </style>
 </head>
 <body>
-  <div id="boot"><div class="dot"></div></div>
+  <div id="boot" aria-busy="true">
+    <div class="wrap">
+      <div class="bar"><div class="logo"></div>XPost Studio</div>
+      <div id="boot-home">
+        <h1>Turn any post into a picture</h1>
+        <p>Paste a link from X. We'll design it for you — full text, never cut off.</p>
+        <div class="field"></div>
+        <div class="btn"></div>
+      </div>
+      <div id="boot-post" style="display:none">
+        <div class="card"></div>
+        <div class="hint">Designing your picture…</div>
+      </div>
+    </div>
+  </div>
   <div id="unsupported">This browser can't run XPost Studio. Please update your browser.</div>
   <script>
-    // composeApp.js is the compatibility loader generated by `composeCompatibilityBrowserDistribution`:
-    // it feature-detects Wasm GC and loads either the Wasm build or the Kotlin/JS fallback.
-    if (typeof WebAssembly !== "object") {
-      document.getElementById("boot").remove();
-      document.getElementById("unsupported").style.display = "block";
-    }
+    if (window.__xpsBootId) { document.getElementById("boot-home").style.display = "none"; document.getElementById("boot-post").style.display = "block"; }
+    if (typeof WebAssembly !== "object") { document.getElementById("boot").remove(); document.getElementById("unsupported").style.display = "block"; }
+    if ("serviceWorker" in navigator && location.protocol === "https:") addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
   </script>
+  <script src="bridge.js"></script>
+  <!-- composeApp.js is the compatibility loader (`composeCompatibilityBrowserDistribution`): Wasm GC build, or the Kotlin/JS fallback. -->
   <script src="composeApp.js"></script>
 </body>
 </html>

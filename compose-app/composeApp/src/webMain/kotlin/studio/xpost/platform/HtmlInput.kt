@@ -1,0 +1,95 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
+package studio.xpost.platform
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import studio.xpost.style.hex
+
+/*
+ * Native text fields: a real <input> laid over the Compose canvas at the position of a Compose
+ * placeholder box. The browser then handles caret (incl. RTL), selection, IME, autofill, the
+ * copy/paste menu and the on-screen keyboard; Compose draws only the field's chrome around it.
+ */
+
+private fun createInputJs(placeholder: String, onInput: (String) -> Unit, onEnter: () -> Unit, onFocus: (Boolean) -> Unit): JsAny = js(
+    """(function () {
+        var el = document.createElement('input');
+        el.type = 'url'; el.inputMode = 'url'; el.enterKeyHint = 'go'; el.autocomplete = 'off';
+        el.setAttribute('autocapitalize', 'off'); el.setAttribute('autocorrect', 'off'); el.spellcheck = false;
+        el.dir = 'auto'; el.placeholder = placeholder; el.className = 'xps-input';
+        el.setAttribute('aria-label', placeholder);
+        el.addEventListener('input', function () { onInput(el.value); });
+        el.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); onEnter(); el.blur(); } });
+        el.addEventListener('focus', function () { onFocus(true); });
+        el.addEventListener('blur', function () { onFocus(false); });
+        document.body.appendChild(el);
+        return el;
+    })()"""
+)
+
+private fun placeJs(el: JsAny, x: Double, y: Double, w: Double, h: Double, visible: Boolean): Unit = js(
+    """{ var s = el.style; s.left = x + 'px'; s.top = y + 'px'; s.width = w + 'px'; s.height = h + 'px';
+        s.visibility = visible && w > 0 ? 'visible' : 'hidden'; if (!visible && document.activeElement === el) el.blur(); }"""
+)
+
+private fun styleJs(el: JsAny, color: String, placeholderColor: String, fontPx: Double): Unit = js(
+    """{ el.style.color = color; el.style.fontSize = fontPx + 'px'; el.style.setProperty('--ph', placeholderColor); }"""
+)
+
+private fun valueJs(el: JsAny): String = js("el.value")
+private fun setValueJs(el: JsAny, v: String): Unit = js("{ if (el.value !== v) el.value = v; }")
+private fun removeJs(el: JsAny): Unit = js("{ el.remove(); }")
+private fun focusJs(el: JsAny): Unit = js("{ try { el.focus({ preventScroll: true }); } catch (e) {} }")
+private fun selectAllJs(el: JsAny): Unit = js("{ try { el.select(); } catch (e) {} }")
+
+class HtmlInputHandle internal constructor(internal val el: JsAny) {
+    fun focus() = focusJs(el)
+    fun selectAll() = selectAllJs(el)
+}
+
+/**
+ * Returns a modifier for the Compose box the input should cover. The input follows the box's
+ * window bounds (scrolling, insets) and hides when [visible] is false (e.g. under a sheet).
+ */
+@Composable
+fun rememberHtmlInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    placeholder: String,
+    textColor: Color,
+    placeholderColor: Color,
+    fontSizeSp: Float,
+    visible: Boolean,
+    onFocusChange: (Boolean) -> Unit = {},
+): Pair<Modifier, HtmlInputHandle> {
+    val change = rememberUpdatedState(onValueChange)
+    val submit = rememberUpdatedState(onSubmit)
+    val focus = rememberUpdatedState(onFocusChange)
+    val handle = remember { HtmlInputHandle(createInputJs(placeholder, { change.value(it) }, { submit.value() }, { focus.value(it) })) }
+    DisposableEffect(Unit) { onDispose { removeJs(handle.el) } }
+    LaunchedEffect(value) { setValueJs(handle.el, value) }
+    LaunchedEffect(textColor, placeholderColor, fontSizeSp) { styleJs(handle.el, textColor.hex(), placeholderColor.hex(), fontSizeSp.toDouble()) }
+    val density = LocalDensity.current.density
+    val vis = rememberUpdatedState(visible)
+    val bounds = remember { DoubleArray(4) }
+    LaunchedEffect(visible) { placeJs(handle.el, bounds[0], bounds[1], bounds[2], bounds[3], visible) }
+    val mod = Modifier.onGloballyPositioned { c ->
+        val b = c.boundsInWindow()
+        bounds[0] = b.left / density.toDouble(); bounds[1] = b.top / density.toDouble()
+        bounds[2] = b.width / density.toDouble(); bounds[3] = b.height / density.toDouble()
+        placeJs(handle.el, bounds[0], bounds[1], bounds[2], bounds[3], vis.value)
+    }
+    return mod to handle
+}
+
+fun HtmlInputHandle.currentValue(): String = valueJs(el)
