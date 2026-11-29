@@ -27,6 +27,12 @@ Emoji are rendered with Twemoji graphics, compiled into COLRv0 font chunks in
 - Changes: the SVGs were converted to font outlines with nanoemoji, and the font was split into chunks with
   rebuilt character maps and ligature tables. The artwork itself is unchanged.
 
+## Icons (Apache License 2.0)
+
+The app's interface icons (`compose-app/composeApp/src/webMain/kotlin/studio/xpost/ui/AppIcons.kt`) use path data
+from Google's Material Icons, "Round" style (https://github.com/google/material-design-icons), licensed under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Only the icons the app uses are included.
+
 ## Data
 
 Post data is fetched at runtime from public, unauthenticated endpoints (FxTwitter, vxTwitter, X syndication).

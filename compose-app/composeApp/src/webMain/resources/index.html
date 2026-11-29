@@ -65,12 +65,13 @@
     body { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     #boot { position: fixed; inset: 0; z-index: 2; background: var(--bg); padding: max(8px, env(safe-area-inset-top)) 20px 0; box-sizing: border-box; transition: opacity .22s ease; }
     #boot.gone { opacity: 0; pointer-events: none; }
-    #boot .wrap { max-width: 560px; margin: 0 auto; }
+    #boot .wrap { max-width: 640px; margin: 0 auto; }
     #boot .bar { display: flex; align-items: center; gap: 10px; height: 48px; font-weight: 700; }
     #boot .logo { width: 32px; height: 32px; border-radius: 10px; background: var(--brand); }
-    #boot h1 { font-size: 28px; line-height: 1.2; margin: 36px 0 8px; }
+    #boot .pill { display: inline-block; width: 170px; height: 30px; border-radius: 15px; background: var(--field); margin-top: 28px; }
+    #boot h1 { font-size: 36px; line-height: 1.2; margin: 14px 0 10px; }
     #boot p { color: var(--muted); margin: 0 0 24px; font-size: 17px; }
-    #boot .field { height: 64px; border-radius: 28px; background: var(--field); border: 1px solid var(--line); }
+    #boot .field { height: 64px; border-radius: 32px; background: var(--field); border: 1px solid var(--line); }
     #boot .btn { height: 60px; border-radius: 30px; background: var(--brand); margin-top: 14px; opacity: .9; }
     #boot .card { margin: 20px auto 0; max-width: 360px; height: 420px; border-radius: 24px; background: var(--card); box-shadow: 0 10px 40px rgba(0,0,0,.08);
       background-image: linear-gradient(90deg, transparent, rgba(127,127,127,.08), transparent); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
@@ -91,8 +92,9 @@
     <div class="wrap">
       <div class="bar"><div class="logo"></div>XPost Studio</div>
       <div id="boot-home">
+        <div class="pill"></div>
         <h1>Turn any post into a picture</h1>
-        <p>Paste a link from X. We'll design it for you — full text, never cut off.</p>
+        <p>Paste a link from X. We'll design it for you.</p>
         <div class="field"></div>
         <div class="btn"></div>
       </div>

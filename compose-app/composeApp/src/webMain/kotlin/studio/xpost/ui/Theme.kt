@@ -29,6 +29,7 @@ private val Light = lightColorScheme(
     surfaceContainer = Color(0xFFEEEDF3), surfaceContainerHigh = Color(0xFFE8E7ED), surfaceContainerHighest = Color(0xFFE2E1E7),
     outline = Color(0xFF777680), outlineVariant = Color(0xFFC7C5D0),
     error = Color(0xFFB3261E), onError = Color.White, errorContainer = Color(0xFFF9DEDC), onErrorContainer = Color(0xFF410E0B),
+    inverseSurface = Color(0xFF303034), inverseOnSurface = Color(0xFFF2F0F7), inversePrimary = Color(0xFFB5C4FF),
 )
 
 private val Dark = darkColorScheme(
@@ -45,6 +46,7 @@ private val Dark = darkColorScheme(
     surfaceContainer = Color(0xFF1F1F24), surfaceContainerHigh = Color(0xFF292A2F), surfaceContainerHighest = Color(0xFF34343A),
     outline = Color(0xFF91909A), outlineVariant = Color(0xFF46464F),
     error = Color(0xFFF2B8B5), onError = Color(0xFF601410), errorContainer = Color(0xFF8C1D18), onErrorContainer = Color(0xFFF9DEDC),
+    inverseSurface = Color(0xFFE4E2E8), inverseOnSurface = Color(0xFF303034), inversePrimary = Color(0xFF3B57A6),
 )
 
 fun appBackground(dark: Boolean): Color = if (dark) Dark.surface else Light.surface
@@ -70,7 +72,7 @@ fun seededScheme(seed: Color, dark: Boolean): androidx.compose.material3.ColorSc
             primary = p, onPrimary = on(Color.White, p), primaryContainer = pc, onPrimaryContainer = on(t(10f), pc),
             secondary = s, onSecondary = on(Color.White, s), secondaryContainer = sc, onSecondaryContainer = on(t(10f, chroma = c * 0.3f), sc),
             tertiary = te, onTertiary = on(Color.White, te), tertiaryContainer = tc, onTertiaryContainer = on(t(10f, h + 60f, c * 0.5f), tc),
-            surfaceTint = p,
+            surfaceTint = p, inversePrimary = t(80f, chroma = c * 0.7f),
         )
     } else {
         val p = t(80f, chroma = c * 0.7f); val pc = t(30f)
@@ -80,7 +82,7 @@ fun seededScheme(seed: Color, dark: Boolean): androidx.compose.material3.ColorSc
             primary = p, onPrimary = on(t(20f), p), primaryContainer = pc, onPrimaryContainer = on(t(90f, chroma = c * 0.45f), pc),
             secondary = s, onSecondary = on(t(20f, chroma = c * 0.3f), s), secondaryContainer = sc, onSecondaryContainer = on(t(90f, chroma = c * 0.2f), sc),
             tertiary = te, onTertiary = on(t(20f, h + 60f, c * 0.4f), te), tertiaryContainer = tc, onTertiaryContainer = on(t(90f, h + 60f, c * 0.3f), tc),
-            surfaceTint = p,
+            surfaceTint = p, inversePrimary = t(40f),
         )
     }
 }

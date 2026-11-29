@@ -200,7 +200,9 @@ try {
     await waitXps(p3, "appReadyMs");
     await p3.evaluate(() => navigator.clipboard.writeText("https://x.com/jack/status/20"));
     await p3.waitForTimeout(500);
-    await p3.touchscreen.tap(195, 352);
+    // The "Paste link" button sits right under the link field (field 64dp, gap 14dp, button 60dp).
+    const fieldBox = await (await p3.$("input.xps-input")).boundingBox();
+    await p3.touchscreen.tap(195, fieldBox.y + fieldBox.height / 2 + 76);
     await waitPost(p3, "20");
     await shot(p3, "taps-after-paste");
     const dl = p3.waitForEvent("download", { timeout: 60_000 }).catch(() => null);
@@ -210,12 +212,24 @@ try {
     check("taps", "paste + save in two taps", !!d, d?.suggestedFilename());
     // Native <input> overlay: typing a link and pressing Enter.
     await cmd(p3, "home"); await p3.waitForTimeout(500);
-    await p3.touchscreen.tap(150, 275);
+    const fb = await (await p3.$("input.xps-input")).boundingBox();
+    await p3.touchscreen.tap(fb.x + 40, fb.y + fb.height / 2);
     await p3.keyboard.type("x.com/kann_news/status/2127055083405779211");
     const focused = await p3.evaluate(() => document.activeElement?.className);
     await p3.keyboard.press("Enter");
     await waitPost(p3, "2127055083405779211");
     check("taps", "typing into the native input + Enter opens the post", focused === "xps-input", focused);
+    // Pasting a link opens it at once: into the field, and anywhere on the page (no field focused).
+    await cmd(p3, "home"); await p3.waitForTimeout(500);
+    await p3.evaluate(() => { window.__xps.postId = undefined; const el = document.querySelector("input.xps-input"); el.focus();
+      const dt = new DataTransfer(); dt.setData("text", "https://x.com/jack/status/20"); el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); });
+    await waitPost(p3, "20");
+    check("taps", "pasting a link into the field opens it without Enter", true);
+    await cmd(p3, "home"); await p3.waitForTimeout(500);
+    await p3.evaluate(() => { window.__xps.postId = undefined; document.activeElement?.blur?.();
+      const dt = new DataTransfer(); dt.setData("text", "look https://x.com/kann_news/status/2127055083405779211"); document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); });
+    await waitPost(p3, "2127055083405779211");
+    check("taps", "Ctrl+V anywhere on the home screen opens the link", true);
     await ctx.close();
   }
 
@@ -285,7 +299,8 @@ try {
         const png = join(OUT, `forcedark-os${scheme}-app${theme}.png`);
         const lum = Number(py("from PIL import Image\nimport sys\nim=Image.open(sys.argv[1]).convert('L')\nw,h=im.size\nbox=im.crop((int(w*0.04),int(h*0.1),int(w*0.6),int(h*0.16)))\npx=sorted(box.getdata())\nprint(px[-1] if sys.argv[2]=='dark' else px[0])", png, wantDark ? "dark" : "light"));
         // The native link field: its placeholder must stay visible against the field.
-        const field = py("from PIL import Image\nimport sys\nim=Image.open(sys.argv[1]).convert('L')\nw,h=im.size\nbox=im.crop((int(w*0.17),int(h*0.31),int(w*0.6),int(h*0.34)))\npx=sorted(box.getdata())\nprint(px[0], px[-1])", png).split(" ").map(Number);
+        const fb = await p.evaluate(() => { const r = document.querySelector("input.xps-input").getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => v * devicePixelRatio); });
+        const field = py("from PIL import Image\nimport sys,json\nim=Image.open(sys.argv[1]).convert('L')\nx,y,w,h=json.loads(sys.argv[2])\nbox=im.crop((int(x),int(y+h*0.2),int(x+w*0.6),int(y+h*0.8)))\npx=sorted(box.getdata())\nprint(px[0], px[-1])", png, JSON.stringify(fb)).split(" ").map(Number);
         const textOk = (wantDark ? lum > 180 : lum < 80) && field[1] - field[0] > 60;
         check("forcedark", `OS ${scheme}, app ${theme}: declares "${cs.root}" and text is readable`, /only/.test(cs.root) && cs.root.includes(wantDark ? "dark" : "light") && textOk, { ...cs, headlineExtremeLuma: lum, fieldLumaRange: field });
         await ctx.close();

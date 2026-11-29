@@ -41,7 +41,7 @@ fun onPrefersDarkChange(cb: (Boolean) -> Unit): Unit = js("{ if (window.matchMed
 
 fun setThemeColor(color: String, dark: Boolean): Unit = js(
     """{ var m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', color);
-        document.documentElement.style.background = color; }"""
+        document.documentElement.style.background = color; if (document.body) document.body.style.background = color; }"""
 )
 
 fun vibrate(ms: Int): Unit = js("{ try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }")

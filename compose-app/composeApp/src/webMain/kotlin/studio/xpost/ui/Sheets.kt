@@ -85,7 +85,7 @@ import kotlin.math.roundToInt
 fun Sheets(app: AppState) {
     if (app.sheet == SheetKind.None) return
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = app.sheet != SheetKind.Customize)
-    ModalBottomSheet(onDismissRequest = { app.sheet = SheetKind.None }, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ModalBottomSheet(onDismissRequest = { app.sheet = SheetKind.None }, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface) {
         when (app.sheet) {
             SheetKind.Customize -> CustomizeSheet(app)
             SheetKind.WhatToShow -> WhatToShowSheet(app)

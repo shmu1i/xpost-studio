@@ -110,9 +110,18 @@ fun App() {
         androidx.compose.runtime.SideEffect { lastScheme = scheme }
         LaunchedEffect(app.dark) { setThemeColor(bg.hex(), app.dark); studio.xpost.platform.setColorScheme(app.dark) }
         androidx.compose.runtime.CompositionLocalProvider(LocalDates provides viewerDates) {
-            Box(Modifier.fillMaxSize().background(bg).safeDrawingPadding()) {
+            // A Surface (not a plain Box) so LocalContentColor is onSurface for everything inside.
+            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = bg, contentColor = MaterialTheme.colorScheme.onSurface) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val onEditor = app.session.currentId != null
-                AnimatedContent(onEditor, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "screen") { editor ->
+                AnimatedContent(
+                    onEditor,
+                    transitionSpec = {
+                        (fadeIn(tween(220)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f), initialScale = 0.96f)) togetherWith
+                            (fadeOut(tween(120)) + androidx.compose.animation.scaleOut(tween(160), targetScale = 1.02f))
+                    },
+                    label = "screen",
+                ) { editor ->
                     if (editor) EditorScreen(app) else HomeScreen(app)
                 }
                 Sheets(app)
@@ -122,6 +131,7 @@ fun App() {
                     LaunchedEffect(msg) { delay(2600); if (app.snackbar == msg) app.snackbar = null }
                     Snackbar(Modifier.align(Alignment.BottomCenter).padding(16.dp)) { Text(msg) }
                 }
+            }
             }
         }
     }

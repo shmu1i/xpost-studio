@@ -126,6 +126,7 @@ class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: Fo
             return false
         }
         inputError = null
+        input = "" // the field is empty again when the user comes back
         open(id, push = true)
         return true
     }

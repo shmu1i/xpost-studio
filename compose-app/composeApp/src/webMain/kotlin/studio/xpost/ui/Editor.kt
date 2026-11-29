@@ -45,6 +45,10 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -96,7 +100,9 @@ fun EditorScreen(app: AppState) {
                 }
                 ThemeToggle(app)
             },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.surface),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = cs.surface, titleContentColor = cs.onSurface, navigationIconContentColor = cs.onSurface, actionIconContentColor = cs.onSurfaceVariant,
+            ),
         )
         val r = s.response
         when {
@@ -324,9 +330,12 @@ private fun studio.xpost.data.Prefs.isAutoBackdrop() = wallpaper == null && soli
 private fun ShuffleTile(app: AppState) {
     val cs = MaterialTheme.colorScheme
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+        val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val pressed by src.collectIsPressedAsState()
+        val sc by animateFloatAsState(if (pressed) 0.88f else 1f, spring(dampingRatio = 0.45f, stiffness = 600f), label = "shuffle-press")
         Box(
-            Modifier.size(64.dp, 80.dp).clip(RoundedCornerShape(16.dp)).background(cs.secondaryContainer)
-                .clickable { vibrate(10); app.shuffle() }.semantics { contentDescription = "Shuffle style" },
+            Modifier.size(64.dp, 80.dp).graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(16.dp)).background(cs.secondaryContainer)
+                .clickable(src, androidx.compose.foundation.LocalIndication.current) { vibrate(10); app.shuffle() }.semantics { contentDescription = "Shuffle style" },
             contentAlignment = Alignment.Center,
         ) { Icon(AppIcons.Shuffle, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(28.dp)) }
         Spacer(Modifier.height(4.dp))
@@ -340,10 +349,15 @@ fun StyleThumb(env: CardEnv, label: String, selected: Boolean, w: Dp = 64.dp, h:
     val cs = MaterialTheme.colorScheme
     val look = env.look
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(w)) {
+        val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val pressed by src.collectIsPressedAsState()
+        // Springy: shrinks under the finger, settles slightly larger when selected.
+        val sc by animateFloatAsState(if (pressed) 0.9f else if (selected) 1f else 0.95f, spring(dampingRatio = 0.45f, stiffness = 500f), label = "thumb-scale")
+        val corner by androidx.compose.animation.core.animateDpAsState(if (selected) 22.dp else 16.dp, spring(dampingRatio = 0.6f), label = "thumb-corner")
         Box(
-            Modifier.size(w, h).clip(RoundedCornerShape(16.dp))
-                .border(if (selected) 3.dp else 1.dp, if (selected) cs.primary else cs.outlineVariant, RoundedCornerShape(16.dp))
-                .clickable(onClick = onClick).semantics { contentDescription = "Style $label" + if (selected) " (selected)" else "" },
+            Modifier.size(w, h).graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(corner))
+                .border(if (selected) 3.dp else 1.dp, if (selected) cs.primary else cs.outlineVariant, RoundedCornerShape(corner))
+                .clickable(src, androidx.compose.foundation.LocalIndication.current, onClick = onClick).semantics { contentDescription = "Style $label" + if (selected) " (selected)" else "" },
         ) {
             Canvas(Modifier.fillMaxSize()) {
                 // Draw the backdrop as if it were a 1080x1350 frame scaled down, so patterns read the same as the real one.
