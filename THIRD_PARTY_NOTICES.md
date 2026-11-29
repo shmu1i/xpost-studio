@@ -10,9 +10,19 @@ They are licensed under the SIL Open Font License, Version 1.1 — full text in 
 | Inter | Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) |
 | Noto Sans Hebrew | Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew) |
 | Noto Sans Math | Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math) |
-| Noto Color Emoji | Copyright 2021 Google Inc. (https://github.com/googlefonts/noto-emoji) |
 
 Subsetting changes glyph coverage only; the fonts are not renamed for distribution under a Reserved Font Name.
+
+## Emoji (Twemoji, CC-BY 4.0)
+
+Emoji are rendered with Twemoji graphics, compiled into COLRv0 font chunks in
+`compose-app/composeApp/src/commonMain/composeResources/files/emoji/` (see `compose-app/tools/fonts/build_emoji.py`).
+
+- Graphics: Twemoji 17.0.3 (https://github.com/jdecked/twemoji), Copyright 2014–2021 Twitter, Inc and
+  Copyright 2022–present Jason Sofonia, Justine De Caires and other contributors, licensed under
+  [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Changes: the SVGs were converted to font outlines with nanoemoji, and the font was split into chunks with
+  rebuilt character maps and ligature tables. The artwork itself is unchanged.
 
 ## Data
 
