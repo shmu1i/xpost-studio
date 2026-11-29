@@ -1,4 +1,5 @@
-const ALLOWED_HOSTS = new Set(["pbs.twimg.com", "abs.twimg.com", "video.twimg.com", "mosaic.fxtwitter.com"]);
+// i.ytimg.com: YouTube thumbnails for link cards of YouTube links (fxtwitter has no card image for them).
+const ALLOWED_HOSTS = new Set(["pbs.twimg.com", "abs.twimg.com", "video.twimg.com", "mosaic.fxtwitter.com", "i.ytimg.com"]);
 const MEDIA_CACHE_SECONDS = 60 * 60 * 24 * 7;
 const MAX_REDIRECTS = 3;
 

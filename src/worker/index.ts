@@ -1,8 +1,8 @@
-import type { TweetError, TweetResponse } from "../shared/types";
+import type { TweetError, TweetResponse, UnavailableReason } from "../shared/types";
 import { Expander, POST_CACHE_SECONDS } from "./expand";
 import { handleAdmin, handleCreateExport } from "./exports";
 import { handleMedia } from "./media";
-import { budgetStore, resolveTweet, UpstreamBudget, type ForceSource, type ResolvedTweet } from "./tweet";
+import { budgetStore, resolveTweet, UNAVAILABLE_MESSAGES, UpstreamBudget, type ForceSource, type ResolvedTweet } from "./tweet";
 
 const TWEET_CACHE_SECONDS = POST_CACHE_SECONDS;
 /**
@@ -99,8 +99,23 @@ function intParam(url: URL, name: string, spec: { def: number; min: number; max:
 
 const truthy = (v: string | null) => v != null && /^(1|true|yes|on|)$/i.test(v.trim());
 
-async function handleTweet(request: Request, id: string, ctx: ExecutionContext): Promise<Response> {
-  if (!/^\d{1,25}$/.test(id)) return json({ ok: false, error: "Invalid post id", status: 400 }, 400);
+/** Largest snowflake X can issue (signed 64-bit). Anything above it can never be a post. */
+const MAX_SNOWFLAKE = 9223372036854775807n;
+
+/**
+ * Canonical decimal post id, or null when `raw` cannot be one: digits only, leading zeros dropped
+ * (so "020" and "20" share one cache entry), 1 to 2^63-1.
+ */
+export function canonicalPostId(raw: string): string | null {
+  if (!/^\d{1,25}$/.test(raw)) return null;
+  const id = raw.replace(/^0+/, "");
+  if (!id || id.length > 19 || BigInt(id) > MAX_SNOWFLAKE) return null;
+  return id;
+}
+
+async function handleTweet(request: Request, rawId: string, ctx: ExecutionContext): Promise<Response> {
+  const id = canonicalPostId(rawId);
+  if (!id) return json({ ok: false, error: "That is not a valid post id. Post ids are numbers, like the 123… at the end of x.com/name/status/123…", status: 400 }, 400);
 
   const url = new URL(request.url);
   const forceParam = url.searchParams.get("force");
@@ -129,11 +144,11 @@ async function handleTweet(request: Request, id: string, ctx: ExecutionContext):
       let base: ResolvedTweet;
       if (force) {
         const r = await resolveTweet(id, force);
-        if ("notFound" in r) return notFound(id, r.errors);
+        if ("notFound" in r) return notFound(id, r.errors, r.reason);
         base = r;
       } else {
         const r = await x.getPost(id);
-        if (r.kind === "missing") return notFound(id, []);
+        if (r.kind === "missing") return notFound(id, [], r.reason);
         if (r.kind === "error") throw new Error(r.message);
         base = r.res;
       }
@@ -186,9 +201,10 @@ async function handleTweet(request: Request, id: string, ctx: ExecutionContext):
   });
 }
 
-function notFound(id: string, errors: string[]): Response {
-  console.log(JSON.stringify({ msg: "tweet not found", id, errors }));
-  return json({ ok: false, error: "Post not found. It may be deleted, private, or age-restricted.", status: 404 }, 404);
+function notFound(id: string, errors: string[], reason: UnavailableReason): Response {
+  console.log(JSON.stringify({ msg: "tweet not found", id, reason, errors }));
+  // Short cache: a post can come back (account unprotected, upstream hiccup), but repeated misses should not hammer the sources.
+  return json({ ok: false, error: UNAVAILABLE_MESSAGES[reason], status: 404, reason }, 404, { "Cache-Control": "public, max-age=60" });
 }
 
 function collectNested(p: TweetResponse["post"]): TweetResponse["post"][] {
@@ -283,7 +299,15 @@ export default {
       return json({ ok: false, error: "Method not allowed", status: 405 }, 405);
     }
     const m = pathname.match(/^\/api\/tweet\/([^/]+)\/?$/);
-    if (m) return handleTweet(request, decodeURIComponent(m[1]), ctx);
+    if (m) {
+      let rawId: string;
+      try {
+        rawId = decodeURIComponent(m[1]);
+      } catch {
+        rawId = ""; // malformed %-escape: not an id
+      }
+      return handleTweet(request, rawId, ctx);
+    }
     if (pathname === "/api/media") return handleMedia(request, ctx);
     if (pathname === "/api/health") return new Response("ok", { headers: { "Access-Control-Allow-Origin": "*" } });
     return json({ ok: false, error: "Not found", status: 404 }, 404);

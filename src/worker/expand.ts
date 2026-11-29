@@ -1,5 +1,5 @@
-import type { Post, ThreadInfo, ThreadItem } from "../shared/types";
-import { budgetStore, fetchFxThread, resolveTweet, vxQuoteIds, type FxThreadEntry, type ResolvedTweet } from "./tweet";
+import type { Post, ThreadInfo, ThreadItem, UnavailableReason } from "../shared/types";
+import { budgetStore, fetchFxThread, resolveTweet, UNAVAILABLE_MESSAGES, vxQuoteIds, type FxThreadEntry, type ResolvedTweet } from "./tweet";
 
 /*
  * Expansion of a resolved post into its quote chain, reply ancestors and self-thread.
@@ -9,11 +9,10 @@ import { budgetStore, fetchFxThread, resolveTweet, vxQuoteIds, type FxThreadEntr
 
 export const POST_CACHE_SECONDS = 600;
 const THREAD_MAX = 100;
-const UNAVAILABLE = "This post is unavailable. It may be deleted, private, or age-restricted.";
 
 export type PostResult =
   | { kind: "ok"; res: ResolvedTweet }
-  | { kind: "missing" }
+  | { kind: "missing"; reason: UnavailableReason }
   /** Transient failure (upstream down, request budget used up). Not cached. */
   | { kind: "error"; message: string; budget: boolean };
 
@@ -84,7 +83,7 @@ export class Expander {
     if (!this.budgetLeft()) return { kind: "error", message: "request budget used up", budget: true };
     try {
       const r = await resolveTweet(id);
-      if ("notFound" in r) return { kind: "missing" };
+      if ("notFound" in r) return { kind: "missing", reason: r.reason };
       if (!r.truncated && !r.possiblyTruncated && !r.articleTruncated) this.cachePut("post", id, r);
       return { kind: "ok", res: r };
     } catch (e) {
@@ -213,12 +212,14 @@ export class Expander {
         let p = r.res.post;
         // Never trade full fx text for a fallback that may be truncated.
         if (p.source !== "fxtwitter" && inline && inline.source === "fxtwitter") p = { ...inline, quotedId: inline.quotedId ?? p.quotedId };
+        // fx can call a quote unavailable (tombstone) that a fallback still loads: it is not unavailable then.
+        parent.quoteUnavailableReason = null;
         levels.push({ ...p });
         continue;
       }
       if (r?.kind === "missing") {
         parent.quote = null;
-        parent.quoteUnavailableReason = parent.quoteUnavailableReason ?? UNAVAILABLE;
+        parent.quoteUnavailableReason = parent.quoteUnavailableReason ?? UNAVAILABLE_MESSAGES[r.reason];
         break;
       }
       // transient error
@@ -304,7 +305,7 @@ export class Expander {
         this.warn("Not all ancestors were loaded because the per-request limit was reached.");
         break; // parentId stays set -> truncated
       }
-      const reason = e?.kind === "tombstone" ? e.reason : r.kind === "missing" ? UNAVAILABLE : "Could not load this post right now.";
+      const reason = e?.kind === "tombstone" ? e.reason : r.kind === "missing" ? UNAVAILABLE_MESSAGES[r.reason] : "Could not load this post right now.";
       chain.push(this.item(parentId, null, reason));
       // A missing post hides its own parent. fx keeps timeline order, so the entry before it is its parent.
       if (idx != null && idx > 0) {

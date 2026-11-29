@@ -244,10 +244,26 @@ export interface TweetResponse {
   articleTruncated?: boolean;
 }
 
+/**
+ * Why a post cannot be shown (404 responses, unavailable quotes and reply-chain entries).
+ * - `private`: protected account, only approved followers can see it
+ * - `deleted`: X says the post was deleted
+ * - `suspended`: the author's account is suspended
+ * - `blocked`: the author blocked the viewer X's data comes from
+ * - `withheld`: withheld in some countries (legal request)
+ * - `age_restricted`: X hides it from logged-out viewers (sensitive / adult content)
+ * - `not_found`: no source knows this id (deleted, or the link is wrong)
+ * - `unavailable`: X hides it without saying why
+ */
+export type UnavailableReason = "private" | "deleted" | "suspended" | "blocked" | "withheld" | "age_restricted" | "not_found" | "unavailable";
+
 export interface TweetError {
   ok: false;
+  /** Plain-language message, safe to show to the user as is. */
   error: string;
   status: number;
+  /** Only on 404 from /api/tweet: why the post cannot be shown. */
+  reason?: UnavailableReason;
 }
 
 /* ------------------------------------------------------------ export log */
