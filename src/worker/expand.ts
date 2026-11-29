@@ -203,7 +203,7 @@ export class Expander {
       const id = await idAt(k);
       if (!id) break;
       if (seen.has(id)) {
-        this.warn("The quote chain loops back on itself; it was cut at the repeat.");
+        this.warn("These quotes loop back on themselves, so the chain stops at the repeat.");
         parent.quote = null;
         break;
       }
@@ -232,16 +232,14 @@ export class Expander {
         // The inline copy can't say whether it quotes further; a vx hint may know.
         const next = k < maxDepth ? await idAt(k + 1) : null;
         levels.push({ ...inline, quotedId: inline.quotedId ?? next });
-        this.warn(
-          `Quote level ${k} came from the post above it only, so it may quote further posts that were not loaded (${r?.kind === "error" && r.budget ? "request limit reached" : "upstream error"}).`,
-        );
+        this.warn("A quoted post may quote more posts that couldn't be loaded right now.");
         // Unknown continuation: mark the chain as possibly deeper.
         return this.link(levels, k);
       }
       parent.quote = null;
       if (r?.kind === "error" && r.budget) {
         truncatedAt = k - 1;
-        this.warn("Not all quote levels were loaded because the per-request limit was reached. Request the deepest returned quotedId to continue.");
+        this.warn("This post quotes more posts than could be loaded at once.");
       } else {
         parent.quoteUnavailableReason = "Could not load the quoted post right now. Try again.";
       }
@@ -279,14 +277,13 @@ export class Expander {
     const entries = await this.getThread(main.id);
     const byId = new Map<string, number>();
     entries?.forEach((e, i) => byId.set(e.kind === "post" ? e.post.id : e.id, i));
-    if (!entries) this.warn("The reply chain was loaded post by post (the thread source was unavailable).");
 
     const chain: ThreadItem[] = [];
     const seen = new Set([main.id]);
     let broken = false;
     while (parentId && chain.length < max) {
       if (seen.has(parentId)) {
-        this.warn("The reply chain loops back on itself; it was cut at the repeat.");
+        this.warn("The conversation above this post loops back on itself, so it stops at the repeat.");
         parentId = null;
         break;
       }
@@ -306,7 +303,7 @@ export class Expander {
       }
       if (r.kind === "error") this.cacheable = false;
       if (r.kind === "error" && r.budget) {
-        this.warn("Not all ancestors were loaded because the per-request limit was reached.");
+        this.warn("Only part of the conversation above this post could be loaded.");
         break; // parentId stays set -> truncated
       }
       const reason = e?.kind === "tombstone" ? e.reason : r.kind === "missing" ? UNAVAILABLE_MESSAGES[r.reason] : "Could not load this post right now.";
@@ -361,14 +358,14 @@ export class Expander {
         if (items.length > THREAD_MAX) {
           items = items.slice(0, THREAD_MAX);
           complete = false;
-          this.warn(`The thread was cut to ${THREAD_MAX} posts.`);
+          this.warn(`This thread is longer than ${THREAD_MAX} posts; only the first ${THREAD_MAX} are included.`);
         }
         return { items, focalIndex: Math.min(before.length, items.length - 1), complete };
       }
     }
     // Fallback: walk up the author's own replies one by one; later posts can't be discovered.
     this.cacheable = false;
-    this.warn("The thread source was unavailable: only the posts before this one could be loaded.");
+    this.warn("Only the earlier posts of this thread could be loaded right now.");
     const before: ThreadItem[] = [];
     let pid = main.replyingTo?.statusId ?? null;
     const seen = new Set([main.id]);

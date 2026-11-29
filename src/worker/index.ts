@@ -167,10 +167,11 @@ async function handleTweet(request: Request, rawId: string, ctx: ExecutionContex
 
       const nested = collectNested(q.post);
       const warnings = [...base.warnings, ...x.warnings];
-      if (nested.some((p) => p.truncated)) warnings.push("A quoted post's text is TRUNCATED (only a fallback source was available for it).");
-      else if (nested.some((p) => p.possiblyTruncated)) warnings.push("A quoted post's text may be incomplete (loaded from a fallback source).");
-      const chainPosts = [...anc.items, ...(thread?.items ?? [])].map((i) => i.post).filter((p): p is NonNullable<typeof p> => !!p);
-      if (chainPosts.some((p) => p.truncated || p.possiblyTruncated)) warnings.push("Some posts in the reply chain or thread may have incomplete text (loaded from a fallback source).");
+      if (nested.some((p) => p.truncated)) warnings.push("A quoted post's text is TRUNCATED (only a short copy of it could be loaded).");
+      else if (nested.some((p) => p.possiblyTruncated)) warnings.push("A quoted post's text may be incomplete (loaded from a backup source).");
+      // The thread's focal item is the post itself, which has its own warnings.
+      const chainPosts = [...anc.items, ...(thread?.items ?? []).filter((i) => i.id !== base.post.id)].map((i) => i.post).filter((p): p is NonNullable<typeof p> => !!p);
+      if (chainPosts.some((p) => p.truncated || p.possiblyTruncated)) warnings.push("Some posts in the conversation may have incomplete text (loaded from a backup source).");
 
       const body: TweetResponse = {
         ...base,

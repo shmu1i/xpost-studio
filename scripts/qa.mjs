@@ -453,6 +453,10 @@ groups.api = async () => {
   check("sensitive media is flagged (post.sensitive)", nsfw.body.post?.sensitive === true, String(nsfw.body.post?.sensitive));
   const alt = await t(`/api/tweet/2125681297859166579`);
   check("photo alt text is passed through", /Cassini/.test(alt.body.post?.media[0]?.altText ?? ""), alt.body.post?.media[0]?.altText?.slice(0, 40));
+  const edited = await t(`/api/tweet/2110115554380144925`);
+  check("old version of an edited post -> latestVersionId + first warning", edited.body.latestVersionId === "2110118594252083408" && /older version/.test(edited.body.warnings[0] ?? ""), JSON.stringify({ l: edited.body.latestVersionId, w: edited.body.warnings }));
+  check("warnings are plain language (no source names)", ![...edited.body.warnings, ...early.body.warnings, ...rt.body.warnings].some((w) => /fxtwitter|vxtwitter|syndication|fallback/i.test(w)), JSON.stringify([...early.body.warnings, ...rt.body.warnings]));
+  check("the post itself does not also trigger the 'conversation' warning", !(await t(`/api/tweet/1623010218002219008?thread=1`)).body.warnings.some((w) => /conversation/.test(w)));
   const ctype = await t(`/api/exports`, { method: "POST", headers: { "Content-Type": "text/plain; x=application/json" }, body: "{}" });
   check("exports: MIME essence must be application/json", ctype.r.status === 415, String(ctype.r.status));
 };

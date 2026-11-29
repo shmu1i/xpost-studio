@@ -710,11 +710,8 @@ function finish(r: Omit<ResolvedTweet, "articleTruncated">): ResolvedTweet {
   const articleTruncated = !!post.article?.truncated;
   const warnings = [...r.warnings];
   if (articleTruncated) {
-    warnings.push(
-      r.source === "fxtwitter"
-        ? "This post is an X Article but its body was not returned; only the title, preview and cover are available."
-        : "This post is an X Article; the fallback source only provides its title, preview and cover, not the full body.",
-    );
+    // Same sentence the editor shows for articleTruncated, so a client that shows both de-duplicates them.
+    warnings.push("Only the article's preview could be loaded, not its full text.");
   }
   return { ...r, post, warnings, articleTruncated };
 }
@@ -783,7 +780,7 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
         if (synd) latestVersionId = newerVersion(id, synd);
         if (synd) finalPost = withSyndPoll(finalPost, synd);
         if (synd && "note_tweet" in synd) {
-          warnings.push("X reports this as a long post but fxtwitter returned short text; cross-checked with vxtwitter.");
+          warnings.push("This long post's full text came from a backup source. Check that the ending is complete.");
           try {
             const vx = await fromVx(id);
             if (vx.text.length > post.text.length) {
@@ -795,7 +792,8 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
             }
           } catch (e) {
             possiblyTruncated = true;
-            warnings.push(`vxtwitter cross-check failed: ${errMsg(e)}`);
+            warnings.push("This long post could only be loaded in part. The text is probably cut short.");
+            console.log(JSON.stringify({ msg: "vx cross-check failed", id, error: errMsg(e) }));
           }
         }
       } catch {
@@ -808,7 +806,8 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
         finalPost = withSyndPoll(finalPost, synd);
       }
     }
-    if (latestVersionId) warnings.push(`This post was edited and this is an older version. The latest version is https://x.com/i/status/${latestVersionId}`);
+    // First, so clients that show only the first few warnings still show it.
+    if (latestVersionId) warnings.unshift(`This is an older version of an edited post. The newest version is x.com/i/status/${latestVersionId}`);
     return { ...finish({ ok: true, source, truncated: false, possiblyTruncated, warnings, fetchedAt: Date.now(), post: finalPost }), latestVersionId };
   } catch (e) {
     vote(e);
@@ -820,8 +819,8 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
   if (force !== "syndication") try {
     const post = await withRetry(() => fromVx(id));
     const possiblyTruncated = vxLooksTruncated(post);
-    warnings.push("fxtwitter was unavailable; loaded from vxtwitter (no verification badge, bookmarks or views).");
-    if (possiblyTruncated) warnings.push("This is a long post and vxtwitter is known to drop text after links in long posts. The text may be incomplete.");
+    warnings.push("Loaded from a backup source, so the verified badge, views and bookmarks aren't shown.");
+    if (possiblyTruncated) warnings.push("This long post came from a backup source that can drop text after links. Check that the ending is complete.");
     return finish({ ok: true, source: "vxtwitter", truncated: false, possiblyTruncated, warnings, fetchedAt: Date.now(), post });
   } catch (e) {
     vote(e);
@@ -832,8 +831,8 @@ export async function resolveTweet(id: string, force: ForceSource = null, crossC
     const raw = await withRetry(() => fetchSyndRaw(id));
     const post = syndPost(raw);
     const truncated = "note_tweet" in raw;
-    warnings.push("fxtwitter and vxtwitter were unavailable; loaded from X's embed API.");
-    if (truncated) warnings.push("This is a long post and X's embed API only returns the first ~280 characters. The text is TRUNCATED.");
+    warnings.push("Loaded from X's embed service, so reposts, quotes, views and bookmarks aren't shown.");
+    if (truncated) warnings.push("Only the first ~280 characters of this long post could be loaded. The text is TRUNCATED.");
     return finish({ ok: true, source: "syndication", truncated, possiblyTruncated: truncated, warnings, fetchedAt: Date.now(), post });
   } catch (e) {
     vote(e);
