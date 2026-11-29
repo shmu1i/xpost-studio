@@ -174,6 +174,8 @@ class ExportFlow(private val app: AppState) {
             val cx = ((m.widthPx - env.layout.cardWidth * scale) / 2).roundToInt()
             val cy = (m.cardTopPx + studio.xpost.ui.card.chromeTop(env.layout.window) * scale).roundToInt()
             val result = ExportResult(handles, zip, m.widthPx, if (plan != null) plan.pageHeightPx.max() else m.heightPx, format, scale, wanted, bytes, stamp, exportId, local, watermarked, plan?.slices?.size ?: 1, t, cx, cy)
+            // Only the latest picture is kept (as Blobs in JS); older ones would pile up in memory.
+            last?.let { prev -> (prev.handles + listOfNotNull(prev.zipHandle)).forEach { dropBlob(it) } }
             last = result
             reportResult(result)
             deliver(result, purpose, tapAt)
@@ -245,6 +247,7 @@ class ExportFlow(private val app: AppState) {
 fun canShareFiles(): Boolean = js("window.XPS.canShareFiles()")
 fun webpSupported(): Boolean = js("(function () { try { var c = document.createElement('canvas'); c.width = c.height = 1; return c.toDataURL('image/webp').indexOf('data:image/webp') === 0; } catch (e) { return false; } })()")
 private fun downloadJs(h: Int): Unit = js("window.XPS.download(h)")
+private fun dropBlob(h: Int): Unit = js("window.XPS.drop(h)")
 private fun shareJs(handles: String, title: String, cb: (String) -> Unit): Unit = js("window.XPS.share(handles, title, cb)")
 private fun copyBeginJs(cb: (String) -> Unit): Unit = js("window.XPS.copyBegin(cb)")
 private fun copyResolve(h: Int): Unit = js("window.XPS.copyResolve(h)")

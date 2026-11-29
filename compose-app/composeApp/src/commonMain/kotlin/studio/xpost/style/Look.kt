@@ -140,6 +140,8 @@ data class Show(
     val threadExcluded: Set<String> = emptySet(),
     val xLogo: Boolean = true,
     val verified: Boolean = true,
+    /** Blur photos and videos that X marks as sensitive. */
+    val blurSensitive: Boolean = true,
 ) {
     val anyMetric: Boolean get() = likes || replies || reposts || bookmarks
 }

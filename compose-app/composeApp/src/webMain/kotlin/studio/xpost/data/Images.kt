@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
@@ -57,6 +58,19 @@ class ImageStore(private val api: Api) : ImageSource {
     }
 
     fun isLoaded(url: String) = skia.containsKey(url)
+
+    /**
+     * Forgets every decoded image not in [keep] (the current post's images and the recents' avatars),
+     * so memory stays flat over many posts in one tab. Native memory is released a few seconds later,
+     * once nothing on screen can still be drawing the old bitmaps.
+     */
+    fun retainOnly(keep: Set<String>, scope: kotlinx.coroutines.CoroutineScope) {
+        val drop = skia.keys.filter { it !in keep && !it.startsWith("local:") }
+        if (drop.isEmpty()) return
+        val imgs = drop.mapNotNull { skia.remove(it) }
+        drop.forEach { ready.remove(it) }
+        scope.launch { kotlinx.coroutines.delay(8_000); imgs.forEach { runCatching { it.close() } } }
+    }
 
     /**
      * Stores a picked image (an avatar) on this device: center-cropped to a [size] px square PNG in

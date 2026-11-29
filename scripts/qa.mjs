@@ -12,6 +12,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const BASE = (process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:8787").replace(/\/$/, "");
+// The UI checks drive the classic editor (the Compose app at / has its own suite: compose-app/scripts/app-e2e.mjs).
+const APP = `${BASE}/classic`;
 const OUT = join(process.cwd(), "test-output", "qa");
 mkdirSync(OUT, { recursive: true });
 const only = process.env.ONLY?.split(",").map((s) => s.trim());
@@ -211,14 +213,14 @@ async function waitLoaded(page) {
 }
 
 async function openPost(page, id) {
-  await page.goto(`${BASE}/?id=${id}`);
+  await page.goto(`${APP}/?id=${id}`);
   await waitLoaded(page);
 }
 
 async function freshApp(page, path = "/") {
-  await page.goto(`${BASE}${path}`);
+  await page.goto(`${APP}${path}`);
   await page.evaluate(() => localStorage.clear());
-  await page.goto(`${BASE}${path}`);
+  await page.goto(`${APP}${path}`);
 }
 
 async function section(page, title) {
@@ -345,9 +347,11 @@ const groups = {};
 
 /* --------------------------------------------------------------- api */
 groups.api = async () => {
-  const t = async (path, init) => {
+  // force / nocache are admin-only: send the token when we have one (ADMIN_TOKEN env).
+  const t = async (path, init = {}) => {
     const t0 = Date.now();
-    const r = await fetch(`${BASE}${path}`, init);
+    const admin = /[?&](force|nocache)\b/.test(path) && process.env.ADMIN_TOKEN;
+    const r = await fetch(`${BASE}${path}`, admin ? { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${process.env.ADMIN_TOKEN}` } } : init);
     const ms = Date.now() - t0;
     const ct = r.headers.get("content-type") ?? "";
     const body = ct.includes("json") ? await r.json() : await r.arrayBuffer();
@@ -358,6 +362,9 @@ groups.api = async () => {
   const a2 = await t(`/api/tweet/${POSTS.long6451}`);
   check("repeat request is a cache HIT", a2.r.headers.get("x-cache") === "HIT", `x-cache=${a2.r.headers.get("x-cache")} ${a2.ms}ms`);
   check("cached response time < 1500ms", a2.ms < 1500, `${a2.ms}ms`);
+  const anon = await (await fetch(`${BASE}/api/tweet/${POSTS.photo3}?force=vxtwitter`)).json();
+  check("force without the admin token is ignored", anon.source !== "vxtwitter", `source=${anon.source}`);
+  if (!process.env.ADMIN_TOKEN) console.log("NOTE: set ADMIN_TOKEN to run the force= fallback checks");
   const vx = await t(`/api/tweet/${POSTS.photo3}?force=vxtwitter`);
   check("force=vxtwitter fallback", vx.r.status === 200 && vx.body.source === "vxtwitter" && vx.body.post.media.length === 3, `${vx.r.status} ${vx.body.source} media=${vx.body.post?.media.length} ${vx.ms}ms`);
   const vxl = await t(`/api/tweet/${POSTS.longLinks}?force=vxtwitter`);
@@ -480,7 +487,7 @@ groups.input = async () => {
     `  https://www.x.com/akaworldwide/status/${id}?t=abc&s=19  `,
   ];
   for (const v of inputs) {
-    await page.goto(`${BASE}/`);
+    await page.goto(`${APP}/`);
     await page.getByPlaceholder(/Paste an X post link/).fill(v);
     await page.getByRole("button", { name: "Load", exact: true }).click();
     await waitLoaded(page);
@@ -489,7 +496,7 @@ groups.input = async () => {
     check(`input "${v.trim().slice(0, 60)}" loads`, url.searchParams.get("id") === id && /Source: fxtwitter/.test(meta), `${url.search} ${meta}`);
   }
   // Enter key submits
-  await page.goto(`${BASE}/`);
+  await page.goto(`${APP}/`);
   await page.getByPlaceholder(/Paste an X post link/).fill(POSTS.short);
   await page.getByPlaceholder(/Paste an X post link/).press("Enter");
   await waitLoaded(page);
@@ -556,10 +563,10 @@ groups.input = async () => {
   expectErrors = false;
 
   // deep link
-  await page.goto(`${BASE}/?id=${POSTS.poll}`);
+  await page.goto(`${APP}/?id=${POSTS.poll}`);
   await waitLoaded(page);
   check("?id= deep link loads + fills the input", (await page.getByPlaceholder(/Paste an X post link/).inputValue()) === POSTS.poll && (await page.locator("[data-stage]").innerText()).includes("poll"));
-  await page.goto(`${BASE}/?id=${encodeURIComponent(`https://x.com/elonmusk/status/${POSTS.poll}`)}`);
+  await page.goto(`${APP}/?id=${encodeURIComponent(`https://x.com/elonmusk/status/${POSTS.poll}`)}`);
   await waitLoaded(page);
   check("?id= accepts a full URL", (await page.locator("[data-stage]").innerText()).includes("poll"));
   await page.close();

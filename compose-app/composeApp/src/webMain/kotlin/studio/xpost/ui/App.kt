@@ -77,7 +77,7 @@ fun App() {
         // Some apps share "text" plus a separate "url": look for a post link in all of them.
         val all = listOf("id", "url", "text", "title").mapNotNull { queryParam(it) }.joinToString(" ")
         val found = id ?: parsePostId(all)
-        if (found != null) app.open(found, push = false) else if (incoming != null) { app.input = incoming; app.inputError = "That doesn't look like a link to a post." }
+        if (found != null) app.open(found, push = false) else if (incoming != null) { app.input = incoming; app.inputError = studio.xpost.data.whyNotAPost(incoming) ?: "That doesn't look like a link to a post." }
         onPopState {
             val pid = queryParam("id")?.let(::parsePostId)
             if (pid == null) app.goHome(push = false) else app.open(pid, push = false)
@@ -150,12 +150,13 @@ private suspend fun automation(app: AppState) {
                     "edits" -> { val e = studio.xpost.data.json.decodeFromString(studio.xpost.data.PostEdits.serializer(), cmd.substringAfter(':')); app.updateEdits { e } }
                     "clearEdits" -> app.clearEdits()
                     "draft" -> app.newDraft()
+                    "submit" -> { app.goHome(); app.input = cmd.substringAfter(':'); app.submit() }
                     "ann" -> app.setAnnotations(studio.xpost.data.json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(studio.xpost.ui.card.Ann.serializer()), cmd.substringAfter(':')))
                     "draw" -> { app.sheet = SheetKind.None; app.drawing = parts[1] == "on" }
                     "drawTool" -> drawCommand(cmd.substringAfter(':'))
                     "fonts" -> app.ensureFonts()
                     "contrast" -> report("contrast", lastScheme?.let(::contrastAudit) ?: "null")
-                    "env" -> report("env", "{\"os\":\"${app.os}\",\"window\":\"${app.doc()?.let { app.env(it).layout.window.id }}\",\"accent\":${app.accent?.let { "\"" + it.hex() + "\"" } ?: "null"},\"dark\":${app.dark},\"snackbar\":${app.snackbar?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"text\":${studio.xpost.export.jsonStr(app.doc()?.post?.text?.take(80) ?: "")},\"name\":${studio.xpost.export.jsonStr(app.doc()?.post?.author?.name ?: "")},\"likes\":${app.doc()?.post?.metrics?.likes},\"anns\":${app.annotations.size},\"font\":\"${app.prefs.font}\",\"cardFont\":${app.cardFamily != null},\"mono\":${app.monoFamily != null}}")
+                    "env" -> report("env", "{\"os\":\"${app.os}\",\"window\":\"${app.doc()?.let { app.env(it).layout.window.id }}\",\"accent\":${app.accent?.let { "\"" + it.hex() + "\"" } ?: "null"},\"dark\":${app.dark},\"snackbar\":${app.snackbar?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"text\":${studio.xpost.export.jsonStr(app.doc()?.post?.text?.take(80) ?: "")},\"name\":${studio.xpost.export.jsonStr(app.doc()?.post?.author?.name ?: "")},\"likes\":${app.doc()?.post?.metrics?.likes},\"anns\":${app.annotations.size},\"font\":\"${app.prefs.font}\",\"cardFont\":${app.cardFamily != null},\"mono\":${app.monoFamily != null},\"error\":${app.session.error?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"inputError\":${app.inputError?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"media\":${app.session.post?.media?.size},\"sensitive\":${app.session.post?.sensitive},\"repostedBy\":${app.session.post?.repostedBy?.let { studio.xpost.export.jsonStr(it.name) } ?: "null"},\"latest\":${app.session.response?.latestVersionId?.let { "\"" + it + "\"" } ?: "null"},\"current\":${app.session.currentId?.let { "\"" + it + "\"" } ?: "null"}}")
                     "home" -> app.goHome()
                     "quotes" -> app.session.loadAllQuotes()
                     "show" -> app.updatePrefs { it.copy(show = studio.xpost.data.json.decodeFromString(studio.xpost.style.Show.serializer(), cmd.substringAfter(':'))) }

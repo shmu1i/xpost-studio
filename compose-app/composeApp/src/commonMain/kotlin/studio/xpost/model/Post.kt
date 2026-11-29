@@ -49,6 +49,7 @@ data class MediaItem(
     val aspectRatio: Double? = null,
     val videoUrl: String? = null,
     val durationMs: Long? = null,
+    val altText: String? = null,
 ) {
     /** width / height, falling back to 16:9. */
     val ratio: Float
@@ -174,6 +175,10 @@ data class Post(
     val replyingTo: ReplyingTo? = null,
     val communityNote: String? = null,
     val article: Article? = null,
+    /** X flags the media as sensitive. */
+    val sensitive: Boolean = false,
+    /** The link was a repost of this post by this account. */
+    val repostedBy: Author? = null,
     val source: String? = null,
     val truncated: Boolean = false,
     val possiblyTruncated: Boolean = false,
@@ -211,9 +216,12 @@ data class TweetResponse(
     val ancestorsRootReached: Boolean = true,
     val thread: ThreadInfo? = null,
     val articleTruncated: Boolean = false,
+    /** Set when the post is an older version of an edited post. */
+    val latestVersionId: String? = null,
     // TweetError
     val error: String? = null,
     val status: Int? = null,
+    val reason: String? = null,
 )
 
 @Serializable

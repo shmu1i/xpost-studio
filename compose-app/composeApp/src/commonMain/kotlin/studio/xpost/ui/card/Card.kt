@@ -56,6 +56,7 @@ import studio.xpost.style.Look
 import studio.xpost.style.Show
 import studio.xpost.style.mix
 import studio.xpost.text.directionOf
+import studio.xpost.text.cleanText
 import studio.xpost.text.toParagraphs
 
 /** Resolves an image URL to a decoded bitmap (null while loading or on failure). Preview and export use the same bitmaps. */
@@ -129,8 +130,16 @@ fun PostCardContent(doc: RenderDoc) {
 private fun MainPost(post: Post, doc: RenderDoc, hasParent: Boolean) {
     val env = LocalCard.current
     val cuts = LocalCuts.current
+    post.repostedBy?.let { by ->
+        // "<name> reposted", like X shows above a repost.
+        Row(Modifier.atomic(cuts).padding(start = env.e(1.35f), bottom = env.e(0.45f)), verticalAlignment = Alignment.CenterVertically) {
+            Icon(CardIcons.Repost, env.e(0.95f), env.c.secondary)
+            Spacer(Modifier.width(env.e(0.4f)))
+            BasicText("${cleanText(by.name)} reposted", style = env.sized(0.8f, env.c.secondary, FontWeight.Bold).copy(textDirection = directionOf(by.name)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
     Row(Modifier.atomic(cuts), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(post.author.avatar, post.author.name, env.e(2.55f))
+        Avatar(post.author.avatar, post.author.name, env.e(2.55f), square = post.author.verified == studio.xpost.model.VerifiedKind.Gold)
         Spacer(Modifier.width(env.e(0.65f)))
         Column(Modifier.weight(1f)) {
             NameLine(post, env.sized(0.9f, weight = FontWeight.Bold, lh = 1.3f))
@@ -166,7 +175,7 @@ internal fun PostBody(post: Post, doc: RenderDoc, level: Int, textScale: Float =
     if (article != null) ArticleView(article, doc)
     if (env.show.media && post.media.isNotEmpty()) {
         Spacer(Modifier.height(env.e(0.75f)))
-        MediaGrid(post.media, compact = level > 0)
+        MediaGrid(post.media, compact = level > 0, sensitive = post.sensitive)
     }
     post.poll?.let { PollView(it) }
     if (env.show.media && post.card != null && post.media.isEmpty()) LinkCardView(post.card)
@@ -215,7 +224,7 @@ internal fun NameLine(post: Post, style: TextStyle, trailing: String? = null, tr
     val env = LocalCard.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         BasicText(
-            post.author.name, style = style.copy(textDirection = directionOf(post.author.name)), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            cleanText(post.author.name), style = style.copy(textDirection = directionOf(post.author.name)), maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
         if (env.show.verified) CardIcons.badge(post.author.verified)?.let {
@@ -230,10 +239,11 @@ internal fun NameLine(post: Post, style: TextStyle, trailing: String? = null, tr
 }
 
 @Composable
-internal fun Avatar(url: String?, name: String, size: Dp) {
+internal fun Avatar(url: String?, name: String, size: Dp, square: Boolean = false) {
     val env = LocalCard.current
     val bmp = url?.let { env.images.bitmap(it) }
-    Box(Modifier.size(size).clip(CircleShape).background(mix(env.c.surface.copy(alpha = 1f), env.c.secondary, 0.25f)), contentAlignment = Alignment.Center) {
+    // Business (gold badge) accounts have rounded-square avatars on X.
+    Box(Modifier.size(size).clip(if (square) RoundedCornerShape(size * 0.2f) else CircleShape).background(mix(env.c.surface.copy(alpha = 1f), env.c.secondary, 0.25f)), contentAlignment = Alignment.Center) {
         if (bmp != null) Image(BitmapPainter(bmp, filterQuality = FilterQuality.High), null, Modifier.size(size), contentScale = ContentScale.Crop)
         else BasicText(name.trim().take(1).uppercase(), style = env.sized(size.value / env.fs * 0.42f, env.c.text, FontWeight.Bold))
     }
@@ -255,7 +265,7 @@ private fun ChainEntry(item: ThreadItem, connectAbove: Boolean, connectBelow: Bo
             if (connectBelow) drawLine(lineColor, Offset(x, gap.toPx() * 0.5f + av.toPx() + gap.toPx()), Offset(x, size.height), w)
         }.padding(top = gap * 0.5f),
     ) {
-        Column(Modifier.width(av)) { Avatar(item.post?.author?.avatar, item.post?.author?.name ?: "?", av) }
+        Column(Modifier.width(av)) { Avatar(item.post?.author?.avatar, item.post?.author?.name ?: "?", av, square = item.post?.author?.verified == studio.xpost.model.VerifiedKind.Gold) }
         Spacer(Modifier.width(env.e(0.65f)))
         Column(Modifier.weight(1f).padding(bottom = env.e(if (connectBelow) 1.0f else 0.5f))) {
             val p = item.post
@@ -294,7 +304,7 @@ private fun Footer(post: Post, modifier: Modifier) {
                 if (date != null && views != null) append(" · ")
                 if (views != null) {
                     pushStyle(androidx.compose.ui.text.SpanStyle(color = env.c.text, fontWeight = FontWeight.Bold)); append(compact(views)); pop()
-                    append(" Views")
+                    append(if (views == 1L) " View" else " Views")
                 }
             }.toAnnotatedString(),
             style = small, modifier = modifier.atomic(cuts),

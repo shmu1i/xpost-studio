@@ -108,6 +108,7 @@ private fun WhatToShowSheet(app: AppState) {
         ToggleRow("Replies, reposts and bookmarks", s.replies && s.reposts && s.bookmarks) { v -> set { it.copy(replies = v, reposts = v, bookmarks = v) } }
         ToggleRow("Date and time", s.date) { v -> set { it.copy(date = v) } }
         ToggleRow("Photos and videos", s.media) { v -> set { it.copy(media = v) } }
+        if (r?.post?.sensitive == true || r?.post?.quote?.sensitive == true) ToggleRow("Blur sensitive photos (marked by X)", s.blurSensitive) { v -> set { it.copy(blurSensitive = v) } }
         if (r?.post?.quote != null || r?.post?.quoteUnavailableReason != null) ToggleRow("Quoted posts", s.quotes) { v -> set { it.copy(quotes = v) } }
         if (r != null && r.ancestors.isNotEmpty()) ToggleRow("The conversation above (${r.ancestors.size} ${if (r.ancestors.size == 1) "post" else "posts"})", s.ancestors && !s.thread) { v -> set { it.copy(ancestors = v) } }
         val threadSize = r?.thread?.items?.size ?: 0

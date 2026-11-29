@@ -122,7 +122,7 @@ class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: Fo
     fun submit(text: String = input): Boolean {
         val id = parsePostId(text)
         if (id == null) {
-            inputError = if (text.isBlank()) "Paste a link to a post on X first." else "That doesn't look like a link to a post. It should look like x.com/name/status/123…"
+            inputError = if (text.isBlank()) "Paste a link to a post on X first." else studio.xpost.data.whyNotAPost(text) ?: "That doesn't look like a link to a post. It should look like x.com/name/status/123…"
             return false
         }
         inputError = null
@@ -142,12 +142,17 @@ class AppState(val scope: CoroutineScope, val font: FontFamily, val resolver: Fo
                 edits?.avatar?.let { images.load(it) }
             }
             session.post?.let { recents = Recents.add(it.edited(edits)) }
+            session.response?.let { r ->
+                val embeds = session.embedded.values.flatMap { p -> listOfNotNull(p.author.avatar) + p.media.map { studio.xpost.ui.card.mediaUrl(it.url) } }
+                images.retainOnly((Session.imageUrls(r) + embeds + recents.mapNotNull { it.avatar } + listOfNotNull(edits?.avatar)).toSet(), scope)
+            }
         }
     }
 
     fun goHome(push: Boolean = true) {
         openJob?.cancel()
         session.clear()
+        images.retainOnly(recents.mapNotNull { it.avatar }.toSet(), scope)
         sheet = SheetKind.None
         if (push) pushUrl("./") else replaceUrl("./")
     }

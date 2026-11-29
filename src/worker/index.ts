@@ -1,6 +1,6 @@
 import type { TweetError, TweetResponse, UnavailableReason } from "../shared/types";
 import { Expander, POST_CACHE_SECONDS } from "./expand";
-import { handleAdmin, handleCreateExport } from "./exports";
+import { authorized, handleAdmin, handleCreateExport } from "./exports";
 import { handleMedia } from "./media";
 import { budgetStore, resolveTweet, UNAVAILABLE_MESSAGES, UpstreamBudget, type ForceSource, type ResolvedTweet } from "./tweet";
 
@@ -113,17 +113,19 @@ export function canonicalPostId(raw: string): string | null {
   return id;
 }
 
-async function handleTweet(request: Request, rawId: string, ctx: ExecutionContext): Promise<Response> {
+async function handleTweet(request: Request, rawId: string, ctx: ExecutionContext, env: Env): Promise<Response> {
   const id = canonicalPostId(rawId);
   if (!id) return json({ ok: false, error: "That is not a valid post id. Post ids are numbers, like the 123… at the end of x.com/name/status/123…", status: 400 }, 400);
 
   const url = new URL(request.url);
-  const forceParam = url.searchParams.get("force");
+  // `force` and `nocache` skip the caches and cost many upstream calls: admin only (ignored otherwise).
+  const debug = (url.searchParams.has("force") || url.searchParams.has("nocache")) && (await authorized(request, env));
+  const forceParam = debug ? url.searchParams.get("force") : null;
   const force: ForceSource = forceParam === "vxtwitter" || forceParam === "syndication" ? forceParam : null;
   const quoteDepth = intParam(url, "quoteDepth", QUOTE_DEPTH);
   const ancestors = intParam(url, "ancestors", ANCESTORS);
   const wantThread = truthy(url.searchParams.get("thread"));
-  const bypass = url.searchParams.has("nocache") || force !== null;
+  const bypass = (debug && url.searchParams.has("nocache")) || force !== null;
 
   // Normalize the cache key so unrelated query strings / headers don't fragment the cache.
   const cacheKey = new Request(new URL(`/api/tweet/${id}?q=${quoteDepth}&a=${ancestors}&t=${wantThread ? 1 : 0}`, request.url).toString(), { method: "GET" });
@@ -308,7 +310,7 @@ export default {
       } catch {
         rawId = ""; // malformed %-escape: not an id
       }
-      return handleTweet(request, rawId, ctx);
+      return handleTweet(request, rawId, ctx, env);
     }
     if (pathname === "/api/media") return handleMedia(request, ctx);
     if (pathname === "/api/health") return new Response("ok", { headers: { "Access-Control-Allow-Origin": "*" } });

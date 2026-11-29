@@ -48,8 +48,8 @@ The requested post (not its quotes or ancestors) is also cross-checked against X
 | `quoteDepth` | int | `3` | 1-10 (clamped) | Quote levels to return below the post: `post.quote` is depth 1, `post.quote.quote` depth 2, and so on. |
 | `ancestors` | int | `5` | 0-20 (clamped) | Number of posts above a reply to return (nearest ones). `0` turns the lookup off. |
 | `thread` | flag | off | `1`, `true`, `yes`, `on` or empty | Also return the author's self-thread. |
-| `nocache` | flag | off | - | Skip all caches (still writes fresh results). |
-| `force` | `vxtwitter` \| `syndication` | none | - | Debug: skip FxTwitter (and vxtwitter) for the main post. Never cached. |
+| `nocache` | flag | off | - | Skip all caches (still writes fresh results). Admin only (`Authorization: Bearer <ADMIN_TOKEN>`); ignored otherwise. |
+| `force` | `vxtwitter` \| `syndication` | none | - | Debug: skip FxTwitter (and vxtwitter) for the main post. Never cached. Admin only (bearer token); ignored otherwise. |
 
 Out-of-range numbers are clamped, and invalid numbers fall back to the default. `quoteDepth=0` is treated as `1`.
 

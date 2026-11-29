@@ -54,7 +54,7 @@ private class Piece(val seg: Segment, val text: String)
 fun toParagraphs(segments: List<Segment>, accent: Color, fallback: TextDirection? = null): List<Paragraph> {
     val paras = mutableListOf(mutableListOf<Piece>())
     for (seg in segments) {
-        seg.text.split('\n').forEachIndexed { i, part ->
+        cleanText(seg.text).split('\n').forEachIndexed { i, part ->
             if (i > 0) paras.add(mutableListOf())
             if (part.isNotEmpty()) paras.last().add(Piece(seg, part))
         }
@@ -92,3 +92,8 @@ fun codePoints(s: String): Sequence<Int> = sequence {
 
 /** Base direction of a plain string (first strong character), defaulting to LTR. */
 fun directionOf(s: String, fallback: TextDirection = TextDirection.Ltr): TextDirection = firstStrong(s) ?: fallback
+
+/** Drops control characters that fonts draw as boxes (keeps newlines and tabs, and bidi/joiner marks). */
+fun cleanText(s: String): String =
+    if (s.none { (it < ' ' && it != '\n' && it != '\t') || it in '\u007F'..'\u009F' }) s
+    else s.filter { !((it < ' ' && it != '\n' && it != '\t') || it in '\u007F'..'\u009F') }

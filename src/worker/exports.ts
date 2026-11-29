@@ -178,7 +178,8 @@ export async function handleCreateExport(request: Request, env: Env, cors: JsonH
 
 /* -------------------------------------------------------------- admin */
 
-async function authorized(request: Request, env: Env): Promise<boolean> {
+/** True when the request carries the admin bearer token. */
+export async function authorized(request: Request, env: Env): Promise<boolean> {
   const token = env.ADMIN_TOKEN;
   if (!token) return false;
   const m = (request.headers.get("Authorization") ?? "").match(/^Bearer\s+(.+)$/i);

@@ -23,6 +23,8 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -55,9 +57,12 @@ fun mediaUrl(url: String): String = url.replace("name=orig", "name=large")
 // ------------------------------------------------------------------------------------- media
 
 @Composable
-internal fun MediaGrid(media: List<MediaItem>, compact: Boolean, radius: Dp? = null) {
+internal fun MediaGrid(media: List<MediaItem>, compact: Boolean, radius: Dp? = null, sensitive: Boolean = false) {
     val env = LocalCard.current
     val items = media.take(4)
+    // More than 4: the last tile says how many more there are (X shows 4 too).
+    val more = media.size - items.size
+    val blur = sensitive && env.show.blurSensitive
     val r = radius ?: env.e(if (compact) 0.7f else 0.8f)
     val gap = 2.dp
     val outer = Modifier.fillMaxWidth().clip(RoundedCornerShape(r)).border(1.dp, env.c.divider, RoundedCornerShape(r)).atomic(LocalCuts.current)
@@ -65,34 +70,46 @@ internal fun MediaGrid(media: List<MediaItem>, compact: Boolean, radius: Dp? = n
         1 -> {
             // Natural aspect, limited to sensible extremes (as X does).
             val ratio = items[0].ratio.coerceIn(0.8f, 3.2f)
-            Tile(items[0], outer.aspectRatio(ratio), compact)
+            Tile(items[0], outer.aspectRatio(ratio), compact, blur = blur)
         }
         2 -> Row(outer.aspectRatio(16f / 9f), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            items.forEach { Tile(it, Modifier.weight(1f).fillMaxHeight(), true) }
+            items.forEach { Tile(it, Modifier.weight(1f).fillMaxHeight(), true, blur = blur) }
         }
         3 -> Row(outer.aspectRatio(16f / 9f), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            Tile(items[0], Modifier.weight(1f).fillMaxHeight(), true)
+            Tile(items[0], Modifier.weight(1f).fillMaxHeight(), true, blur = blur)
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                Tile(items[1], Modifier.weight(1f).fillMaxWidth(), true)
-                Tile(items[2], Modifier.weight(1f).fillMaxWidth(), true)
+                Tile(items[1], Modifier.weight(1f).fillMaxWidth(), true, blur = blur)
+                Tile(items[2], Modifier.weight(1f).fillMaxWidth(), true, blur = blur)
             }
         }
         else -> Column(outer.aspectRatio(16f / 9f), verticalArrangement = Arrangement.spacedBy(gap)) {
             for (row in 0..1) Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                Tile(items[row * 2], Modifier.weight(1f).fillMaxHeight(), true)
-                Tile(items[row * 2 + 1], Modifier.weight(1f).fillMaxHeight(), true)
+                Tile(items[row * 2], Modifier.weight(1f).fillMaxHeight(), true, blur = blur)
+                Tile(items[row * 2 + 1], Modifier.weight(1f).fillMaxHeight(), true, more = if (row == 1) more else 0, blur = blur)
             }
         }
+    }
+    if (blur) {
+        Spacer(Modifier.height(env.e(0.3f)))
+        BasicText("Media marked sensitive by X (blurred)", style = env.sized(0.72f, env.c.secondary), modifier = Modifier.atomic(LocalCuts.current))
     }
 }
 
 @Composable
-private fun Tile(item: MediaItem, modifier: Modifier, small: Boolean) {
+private fun Tile(item: MediaItem, modifier: Modifier, small: Boolean, more: Int = 0, blur: Boolean = false) {
     val env = LocalCard.current
     val bmp = env.images.bitmap(mediaUrl(item.url))
-    Box(modifier.cullOffscreen(LocalCullHeight.current).background(mix(env.c.surface.copy(alpha = 1f), env.c.secondary, 0.18f))) {
-        if (bmp != null) Image(BitmapPainter(bmp, filterQuality = FilterQuality.High), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (item.type != MediaType.Photo && env.show.playBadge) VideoBadges(item, small)
+    Box(modifier.cullOffscreen(LocalCullHeight.current).clipToBounds().background(mix(env.c.surface.copy(alpha = 1f), env.c.secondary, 0.18f))) {
+        if (bmp != null) Image(
+            BitmapPainter(bmp, filterQuality = FilterQuality.High), null,
+            Modifier.fillMaxSize().then(if (blur) Modifier.blur(env.e(1.6f), androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle) else Modifier),
+            contentScale = ContentScale.Crop,
+        )
+        if (more > 0) {
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+                BasicText("+$more", style = env.sized(1.6f, Color.White, FontWeight.Bold))
+            }
+        } else if (item.type != MediaType.Photo && env.show.playBadge && !blur) VideoBadges(item, small)
     }
 }
 
@@ -232,7 +249,7 @@ private fun QuoteCard(post: Post, level: Int, doc: RenderDoc) {
     }
     Column(box) {
         Row(Modifier.atomic(cuts), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(post.author.avatar, post.author.name, env.e(1.35f * scale))
+            Avatar(post.author.avatar, post.author.name, env.e(1.35f * scale), square = post.author.verified == studio.xpost.model.VerifiedKind.Gold)
             Spacer(Modifier.width(env.e(0.4f)))
             NameLine(
                 post, env.sized(0.86f * scale, weight = FontWeight.Bold, lh = 1.3f),
@@ -252,7 +269,7 @@ private fun QuoteCard(post: Post, level: Int, doc: RenderDoc) {
         }
         if (env.show.media && post.media.isNotEmpty()) {
             Spacer(Modifier.height(env.e(0.6f)))
-            MediaGrid(post.media, compact = true, radius = r * 0.85f)
+            MediaGrid(post.media, compact = true, radius = r * 0.85f, sensitive = post.sensitive)
         }
         post.poll?.let { PollView(it) }
         if (env.show.media && post.card != null && post.media.isEmpty()) LinkCardView(post.card)
@@ -282,7 +299,7 @@ internal fun EmbeddedPost(post: Post?, id: String) {
         } else {
             val dates = LocalDates.current
             Row(Modifier.atomic(LocalCuts.current), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(post.author.avatar, post.author.name, env.e(1.3f))
+                Avatar(post.author.avatar, post.author.name, env.e(1.3f), square = post.author.verified == studio.xpost.model.VerifiedKind.Gold)
                 Spacer(Modifier.width(env.e(0.4f)))
                 NameLine(
                     post, env.sized(0.82f, weight = FontWeight.Bold, lh = 1.3f),
@@ -296,7 +313,7 @@ internal fun EmbeddedPost(post: Post?, id: String) {
             }
             if (env.show.media && post.media.isNotEmpty()) {
                 Spacer(Modifier.height(env.e(0.5f)))
-                MediaGrid(post.media, compact = true)
+                MediaGrid(post.media, compact = true, sensitive = post.sensitive)
             }
         }
     }

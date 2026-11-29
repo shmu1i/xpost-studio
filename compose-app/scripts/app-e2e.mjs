@@ -1,6 +1,6 @@
 // End-to-end checks for the Compose app at a 390x844 touch viewport.
 // Usage: BASE_URL=http://localhost:8090 node scripts/app-e2e.mjs [group,...]
-// Groups: posts quotes controls ui export split taps share contrast forcedark frames edit draft draw. Output: test-output/e2e (screenshots, exports, results.json).
+// Groups: posts quotes controls ui export split taps share contrast forcedark frames edit draft draw uidark qa. Output: test-output/e2e (screenshots, exports, results.json).
 import { chromium } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -431,6 +431,50 @@ try {
     await page.waitForTimeout(400);
     await cmd(page, "ann:[]");
     await cmd(page, "reset");
+  }
+
+  if (want("qa")) {
+    // Findings of the adversarial QA pass.
+    const load = async (id) => { await page.evaluate(() => { window.__xps.postId = undefined; }); await cmd(page, `load:${id}`); };
+    for (const [id, name, re] of [["746791839861252096", "private", /protect|approved|private/i], ["1589419007954022400", "suspended", /suspend/i]]) {
+      await load(id);
+      await page.waitForFunction(() => { window.__xpsCmd = "env"; return true; });
+      let e = {};
+      for (let i = 0; i < 40; i++) { await page.waitForTimeout(500); e = await env(page); if (e.error) break; }
+      await shot(page, `qa-unavailable-${name}`);
+      check("qa", `${name} post shows the API's own explanation`, re.test(e.error ?? "") && !/Couldn't find that post/.test(e.error ?? ""), e.error);
+    }
+    await load("2127001004948262992"); await waitPost(page, "2127001004948262992");
+    await shot(page, "qa-seven-photos");
+    const seven = await env(page);
+    check("qa", "post with 7 photos loads (grid shows 4 + a '+3' tile)", seven.media === 7, seven.media);
+    await load("2120548437145919710"); await waitPost(page, "2120548437145919710");
+    await shot(page, "qa-sensitive-blurred");
+    const sens = await env(page);
+    const blurred = await exportOnce(page, "png", 1);
+    await cmd(page, "show:" + JSON.stringify({ blurSensitive: false }));
+    const clear = await exportOnce(page, "png", 1);
+    await cmd(page, "reset");
+    check("qa", "sensitive media is blurred by default (toggle turns it off)", sens.sensitive === true && blurred.bytes !== clear.bytes, { sensitive: sens.sensitive, blurred: blurred.bytes, clear: clear.bytes });
+    await load("946725057384108033");
+    await page.waitForFunction(() => window.__xps && window.__xps.postId, null, { timeout: 60_000 });
+    await page.waitForTimeout(1500);
+    await shot(page, "qa-repost");
+    const rp = await env(page);
+    check("qa", "repost link shows who reposted", !!rp.repostedBy, rp.repostedBy);
+    await load("2110115554380144925"); await waitPost(page, "2110115554380144925");
+    await shot(page, "qa-old-version");
+    const ov = await env(page);
+    check("qa", "older version of an edited post offers the latest", !!ov.latest && ov.latest !== "2110115554380144925", ov.latest);
+    for (const [txt, re] of [["https://x.com/i/spaces/1ZkJzbdvLgRJv", /Space/], ["https://x.com/i/broadcasts/1lPJqbdLWMoKb", /broadcast/], ["https://t.co/abc123", /t\.co/], ["https://x.com/jack/status/123456789012345678901234567", /too long/], ["https://x.com/jack", /profile/]]) {
+      await cmd(page, "submit:" + txt);
+      await page.waitForTimeout(200);
+      const e = await env(page);
+      check("qa", `friendly message for ${txt.slice(8, 40)}`, re.test(e.inputError ?? "") && e.current === null, e.inputError);
+    }
+    await cmd(page, "submit:https://xcancel.com/jack/status/20");
+    await waitPost(page, "20");
+    check("qa", "xcancel.com links open", true);
   }
 } finally {
   writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 1));

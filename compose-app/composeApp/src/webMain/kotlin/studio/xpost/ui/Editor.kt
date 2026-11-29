@@ -88,7 +88,7 @@ fun EditorScreen(app: AppState) {
     val s = app.session
     Column(Modifier.fillMaxSize().background(cs.surface)) {
         TopAppBar(
-            title = { Text(s.post?.let { "@" + it.author.handle } ?: "Loading…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(s.post?.let { "@" + (app.edits?.handle ?: it.author.handle) } ?: if (s.error != null) "Couldn't open this post" else "Loading…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = { app.goHome() }) { Icon(AppIcons.Back, "Back") } },
             actions = {
                 if (s.response != null) TextButton(onClick = { app.sheet = SheetKind.WhatToShow }) {
@@ -171,10 +171,11 @@ private fun Notices(app: AppState) {
         if (r.truncated) add("The text of this post is incomplete — only a shortened copy was available. The picture marks where it stops.")
         else if (r.possiblyTruncated) add("The text of this post may be incomplete (loaded from a backup source).")
         if (r.articleTruncated) add("Only the article's preview could be loaded, not its full text.")
-        r.warnings.filter { w -> !w.contains("TRUNCATED", true) || !r.truncated }.forEach { add(it) }
+        r.warnings.filter { w -> (!w.contains("TRUNCATED", true) || !r.truncated) && !(r.latestVersionId != null && w.contains("version", true)) }.forEach { add(it) }
     }.distinct()
     val moreQuotes = r.quoteTruncatedAtDepth != null && r.quoteDepth < 10 && app.prefs.show.quotes
-    if (lines.isEmpty() && !moreQuotes) return
+    val latest = r.latestVersionId?.takeIf { it != post.id }
+    if (lines.isEmpty() && !moreQuotes && latest == null) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (l in lines.take(3)) {
             Surface(color = cs.errorContainer, shape = RoundedCornerShape(14.dp)) {
@@ -182,6 +183,14 @@ private fun Notices(app: AppState) {
                     Icon(AppIcons.Warning, null, tint = cs.onErrorContainer, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(l, style = MaterialTheme.typography.bodySmall, color = cs.onErrorContainer)
+                }
+            }
+        }
+        if (latest != null) {
+            Surface(color = cs.secondaryContainer, shape = RoundedCornerShape(14.dp)) {
+                Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("This is an older version of an edited post.", style = MaterialTheme.typography.bodySmall, color = cs.onSecondaryContainer, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { app.open(latest, push = true) }) { Text("Show the latest") }
                 }
             }
         }
