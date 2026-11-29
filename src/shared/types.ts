@@ -242,6 +242,8 @@ export interface TweetResponse {
   thread?: ThreadInfo | null;
   /** True when `post.article` exists but its full body is not available. False otherwise. */
   articleTruncated?: boolean;
+  /** Set when `post` is an older version of an edited post: the id of the latest version. Null otherwise. */
+  latestVersionId?: string | null;
 }
 
 /**

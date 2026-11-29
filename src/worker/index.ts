@@ -147,7 +147,7 @@ async function handleTweet(request: Request, rawId: string, ctx: ExecutionContex
         if ("notFound" in r) return notFound(id, r.errors, r.reason);
         base = r;
       } else {
-        const r = await x.getPost(id);
+        const r = await x.getPost(id, undefined, true);
         if (r.kind === "missing") return notFound(id, [], r.reason);
         if (r.kind === "error") throw new Error(r.message);
         base = r.res;
@@ -184,6 +184,7 @@ async function handleTweet(request: Request, rawId: string, ctx: ExecutionContex
         ancestorsRootReached: anc.rootReached,
         thread,
         articleTruncated: base.articleTruncated ?? false,
+        latestVersionId: base.latestVersionId ?? null,
       };
       const res = json(body, 200, {
         "Cache-Control": `public, max-age=${TWEET_CACHE_SECONDS}`,

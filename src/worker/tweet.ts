@@ -236,7 +236,11 @@ export function fxPost(t: Json, depth = 0): Post {
   let text: { segments: Post["segments"]; text: string };
   if (raw && typeof raw.text === "string") {
     let facets = arr(raw.facets).filter(isObj) as unknown as RawFacet[];
-    if (article) facets = hideBareTcoLinks(raw.text, facets);
+    if (article) {
+      facets = hideBareTcoLinks(raw.text, facets);
+      // The article renders as its own block: hide its link in the text, like X does.
+      facets = facets.map((f) => (f.type === "url" && /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/i\/article\//.test(f.replacement ?? "") ? { ...f, type: "media" } : f));
+    }
     // Replies start with the auto-inserted "@handle " mentions; X shows the text from display_text_range[0].
     const dtr = arr(raw.display_text_range);
     text = buildText(raw.text, facets, { quoteId: quotedId, displayStart: num(dtr[0]) ?? 0 });
@@ -674,7 +678,7 @@ function vxLooksTruncated(p: Post): boolean {
 export type ForceSource = "vxtwitter" | "syndication" | null;
 
 /** The single-post result: TweetResponse without the chain fields that /api/tweet adds on top. */
-export type ResolvedTweet = Pick<TweetResponse, "ok" | "source" | "truncated" | "possiblyTruncated" | "warnings" | "fetchedAt" | "post" | "articleTruncated">;
+export type ResolvedTweet = Pick<TweetResponse, "ok" | "source" | "truncated" | "possiblyTruncated" | "warnings" | "fetchedAt" | "post" | "articleTruncated" | "latestVersionId">;
 
 /** Copy the response-level source/truncation flags onto the post itself and flag article bodies. */
 function finish(r: Omit<ResolvedTweet, "articleTruncated">): ResolvedTweet {
@@ -697,7 +701,21 @@ function finish(r: Omit<ResolvedTweet, "articleTruncated">): ResolvedTweet {
  */
 export type NotFound = { notFound: true; errors: string[]; reason: UnavailableReason };
 
-export async function resolveTweet(id: string, force: ForceSource = null): Promise<ResolvedTweet | NotFound> {
+/** Id of the newest edit when `id` is an older version of an edited post (syndication edit_control), else null. */
+function newerVersion(id: string, synd: Json): string | null {
+  const ec = isObj(synd.edit_control) ? synd.edit_control : null;
+  const inner = ec && isObj(ec.edit_control_initial) ? ec.edit_control_initial : ec;
+  const ids = arr(inner?.edit_tweet_ids).map(String);
+  const last = ids[ids.length - 1];
+  if (last && last !== id && ids.includes(id)) return last;
+  return null;
+}
+
+/**
+ * `crossCheck`: this is the post the user asked for. It gets the full syndication cross-check
+ * (long-post text that fx missed, edit history); posts reached through quotes and replies don't.
+ */
+export async function resolveTweet(id: string, force: ForceSource = null, crossCheck = false): Promise<ResolvedTweet | NotFound> {
   const warnings: string[] = [];
   const errors: string[] = [];
   let notFoundVotes = 0;
@@ -711,18 +729,24 @@ export async function resolveTweet(id: string, force: ForceSource = null): Promi
   };
 
   // 1. fxtwitter (primary, has full note-tweet text and facets)
+  // The requested post is also checked against syndication (in parallel, so no extra latency):
+  // fx returns early-2023 long posts as short text (is_note_tweet false, e.g. 20 of 26,927 chars
+  // for 1623038721221365760) and has no edit info.
+  const syndCheck = crossCheck && !force ? fetchSyndRaw(id).catch(() => null) : null;
   if (!force) try {
     const { post } = await withRetry(() => fromFx(id));
     let source: TweetResponse["source"] = "fxtwitter";
     let finalPost = post;
     let possiblyTruncated = false;
+    let latestVersionId: string | null = null;
 
-    // Edge case: a long post that fx did not flag as a note tweet. Only worth checking
-    // when the text is near the 280 weighted-char limit.
-    if (!post.isLong && weightedLength(post.text) >= 200) {
+    // Edge case: a long post that fx did not flag as a note tweet. For posts other than the
+    // requested one, only worth checking when the text is near the 280 weighted-char limit.
+    if (!post.isLong && (syndCheck || weightedLength(post.text) >= 200)) {
       try {
-        const synd = await fetchSyndRaw(id);
-        if ("note_tweet" in synd) {
+        const synd = (await syndCheck) ?? (syndCheck ? null : await fetchSyndRaw(id));
+        if (synd) latestVersionId = newerVersion(id, synd);
+        if (synd && "note_tweet" in synd) {
           warnings.push("X reports this as a long post but fxtwitter returned short text; cross-checked with vxtwitter.");
           try {
             const vx = await fromVx(id);
@@ -741,8 +765,12 @@ export async function resolveTweet(id: string, force: ForceSource = null): Promi
       } catch {
         // syndication check is best-effort
       }
+    } else if (syndCheck) {
+      const synd = await syndCheck;
+      if (synd) latestVersionId = newerVersion(id, synd);
     }
-    return finish({ ok: true, source, truncated: false, possiblyTruncated, warnings, fetchedAt: Date.now(), post: finalPost });
+    if (latestVersionId) warnings.push(`This post was edited and this is an older version. The latest version is https://x.com/i/status/${latestVersionId}`);
+    return { ...finish({ ok: true, source, truncated: false, possiblyTruncated, warnings, fetchedAt: Date.now(), post: finalPost }), latestVersionId };
   } catch (e) {
     vote(e);
     // fx reads X with signed-in accounts, like vx: when it says private / deleted / suspended, the fallbacks can't do better.

@@ -68,23 +68,25 @@ export class Expander {
   }
 
   /** Resolve one post (fx -> vx -> syndication), cached per id, deduplicated within the request. */
-  getPost(id: string, seed?: ResolvedTweet): Promise<PostResult> {
+  getPost(id: string, seed?: ResolvedTweet, main = false): Promise<PostResult> {
     let p = this.posts.get(id);
     if (!p) {
-      p = seed ? Promise.resolve({ kind: "ok", res: seed } as PostResult) : this.loadPost(id);
+      p = seed ? Promise.resolve({ kind: "ok", res: seed } as PostResult) : this.loadPost(id, main);
       this.posts.set(id, p);
     }
     return p;
   }
 
-  private async loadPost(id: string): Promise<PostResult> {
-    const cached = await this.cacheGet<ResolvedTweet>("post", id);
+  private async loadPost(id: string, main: boolean): Promise<PostResult> {
+    // The requested post is cached under its own key: it carries the extra cross-check (see resolveTweet).
+    const kind = main ? "main" : "post";
+    const cached = await this.cacheGet<ResolvedTweet>(kind, id);
     if (cached?.post) return { kind: "ok", res: cached };
     if (!this.budgetLeft()) return { kind: "error", message: "request budget used up", budget: true };
     try {
-      const r = await resolveTweet(id);
+      const r = await resolveTweet(id, null, main);
       if ("notFound" in r) return { kind: "missing", reason: r.reason };
-      if (!r.truncated && !r.possiblyTruncated && !r.articleTruncated) this.cachePut("post", id, r);
+      if (!r.truncated && !r.possiblyTruncated && !r.articleTruncated) this.cachePut(kind, id, r);
       return { kind: "ok", res: r };
     } catch (e) {
       return { kind: "error", message: e instanceof Error ? e.message : String(e), budget: !this.budgetLeft() };
