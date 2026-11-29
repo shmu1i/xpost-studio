@@ -408,6 +408,39 @@ groups.api = async () => {
   check("health", h.r.status === 200, String(h.r.status));
   const spa = await t(`/some/deep/path`);
   check("SPA fallback serves index.html", spa.r.status === 200, String(spa.r.status));
+
+  // --- adversarial regressions (edge cases found with real posts, Nov 2026)
+  const pct = await t(`/api/tweet/%E0%A4%A`);
+  check("malformed %-escape in id -> 400 JSON (was a 500 HTML page)", pct.r.status === 400 && pct.body.ok === false, `${pct.r.status} ${pct.ct}`);
+  const big = await t(`/api/tweet/9223372036854775808`);
+  check("id above 2^63-1 -> fast 400", big.r.status === 400 && big.ms < 1500, `${big.r.status} ${big.ms}ms`);
+  const zeros = await t(`/api/tweet/00000000020`);
+  check("leading zeros are dropped", zeros.r.status === 200 && zeros.body.post.id === "20", `${zeros.r.status} ${zeros.body.post?.id}`);
+  const priv = await t(`/api/tweet/897933532525322241`);
+  check("protected account -> 404 reason=private with a plain message", priv.r.status === 404 && priv.body.reason === "private" && /private account/.test(priv.body.error), JSON.stringify(priv.body));
+  check("nonexistent post -> reason=not_found", nf.body.reason === "not_found" || (await t(`/api/tweet/1234567890123456789`)).body.reason === "not_found", JSON.stringify(nf.body));
+  const tomb = await t(`/api/tweet/1553061790468161538`);
+  check("quote of an unavailable post keeps quotedId + reason (fx v2 tombstone)", tomb.body.post?.quotedId === "1552999455422664704" && !!tomb.body.post.quoteUnavailableReason && !tomb.body.post.quote, JSON.stringify({ q: tomb.body.post?.quotedId, r: tomb.body.post?.quoteUnavailableReason }));
+  const rt = await t(`/api/tweet/1828570470222045294?force=vxtwitter`);
+  check("vx fallback unwraps a retweet id to the original post", rt.body.post?.id === "1828569456231993456" && !/^RT @/.test(rt.body.post.text), `${rt.body.post?.id} ${rt.body.post?.text.slice(0, 40)}`);
+  const reply = await t(`/api/tweet/1916062489868980597`);
+  check("fx reply hides the auto-inserted @mention prefix", reply.body.post?.text.startsWith("Hola") && reply.body.post.replyingTo?.handle === "peludo15habbo", reply.body.post?.text.slice(0, 40));
+  const replyVx = await t(`/api/tweet/1916062489868980597?force=vxtwitter`);
+  check("vx reply hides the same prefix", replyVx.body.post?.text.startsWith("Hola"), replyVx.body.post?.text.slice(0, 40));
+  const yt = await t(`/api/tweet/2126377111854465361`);
+  check("YouTube link gets a card with a proxyable thumbnail", /^https:\/\/i\.ytimg\.com\/vi\/[\w-]+\/hqdefault\.jpg$/.test(yt.body.post?.card?.image?.url ?? "") && /youtu/.test(yt.body.post.card.url), JSON.stringify(yt.body.post?.card));
+  const ytImg = await media(yt.body.post?.card?.image?.url ?? "https://i.ytimg.com/vi/ZvqYNSnsIDY/hqdefault.jpg");
+  check("media proxy serves YouTube thumbnails", ytImg.r.status === 200 && ytImg.ct.startsWith("image/"), `${ytImg.r.status} ${ytImg.ct}`);
+  const promo = await t(`/api/tweet/1090673433690685441?force=syndication`);
+  check("syndication drops ad/convo cards (no title linking to twitter.com)", promo.r.status === 200 && promo.body.post.card === null, JSON.stringify(promo.body.post?.card));
+  const early = await t(`/api/tweet/1623038721221365760`);
+  check("early-2023 long post gets its full text (fx returns 20 chars)", early.body.post?.text.length > 20_000 && early.body.possiblyTruncated !== undefined, `len=${early.body.post?.text.length} source=${early.body.source}`);
+  const art = await t(`/api/tweet/2126216686923837719`);
+  check("article link is hidden when the article is attached", !!art.body.post?.article && !/\/i\/article\//.test(art.body.post.text), art.body.post?.text);
+  const many = await t(`/api/tweet/2125684288146563315`);
+  check("posts with more than 4 media keep them all (X allows more now)", many.body.post?.media.length === 11, String(many.body.post?.media.length));
+  const ctype = await t(`/api/exports`, { method: "POST", headers: { "Content-Type": "text/plain; x=application/json" }, body: "{}" });
+  check("exports: MIME essence must be application/json", ctype.r.status === 415, String(ctype.r.status));
 };
 
 /* --------------------------------------------------------------- input */
