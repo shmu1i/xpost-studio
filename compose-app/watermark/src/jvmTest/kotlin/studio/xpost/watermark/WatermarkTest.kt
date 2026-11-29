@@ -58,7 +58,7 @@ class WatermarkTest {
         val w = 701
         val h = 997
         val id = "LLjqt9Bq8xTi"
-        for (scale in listOf(1f, 2f, 3f)) {
+        for (scale in listOf(1f, 2f, 3f, 4.5f)) {
             val c = Watermark.cellPxFor(scale)
             val whole = host(w, h)
             Watermark.embed(whole, w, h, 0, h, id, c)
@@ -78,7 +78,7 @@ class WatermarkTest {
 
     @Test
     fun roundTripAtScales() {
-        for ((scale, id) in listOf(1f to "nkK7GGeOg7WR", 2f to "Zz09_-AbCdEf", 3f to "q1w2e3r4t5y6")) {
+        for ((scale, id) in listOf(1f to "nkK7GGeOg7WR", 2f to "Zz09_-AbCdEf", 3f to "q1w2e3r4t5y6", 4.5f to "LLjqt9Bq8xTi")) {
             val w = (600 * scale).toInt()
             val h = (750 * scale).toInt()
             val px = host(w, h, seed = scale.toInt())
@@ -87,6 +87,33 @@ class WatermarkTest {
             assertNotNull(r, "scale $scale")
             assertEquals(id, r.exportId)
             assertTrue(r.confidence > 0.9, "confidence ${r.confidence}")
+        }
+    }
+
+    @Test
+    fun cellSizes() {
+        assertEquals(listOf(4, 8, 12, 16), listOf(1f, 2f, 3f, 4.5f).map { Watermark.cellPxFor(it) })
+        for (s in 25..500) {
+            val c = Watermark.cellPxFor(s / 100f)
+            assertTrue(c >= 4 && c % 4 == 0, "scale ${s / 100f} -> $c")
+        }
+    }
+
+    /** Exports made before the robustness tuning (cell max(3, round(2.5 * scale)), lower amplitudes) still decode. */
+    @Test
+    fun earlierXs1ExportsStillDecode() {
+        val saved = floatArrayOf(Watermark.AMP_DARK, Watermark.AMP_BRIGHT, Watermark.AMP_TEXTURE)
+        try {
+            Watermark.AMP_DARK = 0.7f; Watermark.AMP_BRIGHT = 0.9f; Watermark.AMP_TEXTURE = 3.2f
+            for ((scale, id) in listOf(1f to "q1w2e3r4t5y6", 2f to "nkK7GGeOg7WR", 3f to "Zz09_-AbCdEf")) {
+                val w = (600 * scale).toInt()
+                val h = (750 * scale).toInt()
+                val px = host(w, h, seed = 11 + scale.toInt())
+                Watermark.embed(px, w, h, 0, h, id, maxOf(3, Math.round(scale * 2.5f)))
+                assertEquals(id, Watermark.decode(px, w, h)?.exportId, "scale $scale")
+            }
+        } finally {
+            Watermark.AMP_DARK = saved[0]; Watermark.AMP_BRIGHT = saved[1]; Watermark.AMP_TEXTURE = saved[2]
         }
     }
 

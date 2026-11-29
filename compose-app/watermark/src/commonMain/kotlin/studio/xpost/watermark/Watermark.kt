@@ -19,15 +19,26 @@ data class WatermarkResult(val exportId: String, val confidence: Double, val cel
  * give byte-identical results. See [Detector] for how the decoder recovers scale and offset.
  */
 object Watermark {
-    // Luminance amplitudes in 8-bit code values (peak of the bump). Kept low: the eye is most
-    // sensitive on flat areas, and darks get less than brights (sRGB code values are perceptually
-    // coarser near black). Texture (text, photos) masks a larger amplitude.
-    private const val AMP_DARK = 0.7f
-    private const val AMP_BRIGHT = 0.9f
-    private const val AMP_TEXTURE = 3.2f
+    // Luminance amplitudes in 8-bit code values (peak of the bump). Flat cells stay below 1.5, so
+    // they round to a +-1 plateau (max delta 1) that covers most of the cell: the cell mean is what
+    // survives recompression and downscaling, and +-1 is the least visible step there is. Darks get
+    // a bit less than brights (sRGB code values are perceptually coarser near black). Texture
+    // (text, photos) masks a little more; measured robustness barely depends on it, PSNR does.
+    // Tuned on real exports with `wm robustness` (internal vars so the CLI can override them).
+    internal var AMP_DARK = 0.95f
+    internal var AMP_BRIGHT = 1.15f
+    internal var AMP_TEXTURE = 1.6f
+    internal var BUMP_FLOOR = 0.45f
 
-    /** Cell size in device px for an export at `scale` (CSS px -> device px): about 2.5 CSS px. */
-    fun cellPxFor(scale: Float): Int = max(3, (scale * 2.5f).roundToInt())
+    /**
+     * Cell size in device px for an export at `scale` (CSS px -> device px): a multiple of 4 px,
+     * about 4 CSS px (1x: 4, 2x: 8, 3x: 12, 4.5x: 16). Multiples of 4 line up with WebP's 4x4 and
+     * JPEG's 8x8 transform blocks, so a cell's offset lands in block DC terms (quantised finely)
+     * instead of AC terms; larger cells also survive downscaling (a 1x cell is still 2 px at 50%).
+     * Earlier exports used max(3, round(2.5 * scale)) and lower amplitudes with the same tile and
+     * code (still format XS1); the decoder is blind to the cell size, so both decode.
+     */
+    fun cellPxFor(scale: Float): Int = 4 * max(1, (scale * 0.9f).roundToInt())
 
     /** Strip starts (and heights of all strips but the last) must be multiples of this. */
     fun stripAlign(cellPx: Int): Int = cellPx
@@ -46,7 +57,7 @@ object Watermark {
         val c = cellPx
         val n = Tile.N
         // Smooth in-cell profile: softer cell edges are less visible and survive JPEG better.
-        val bump = FloatArray(c) { p -> if (c < 3) 1f else 0.45f + 0.55f * sin(PI * (p + 0.5) / c).toFloat() }
+        val bump = FloatArray(c) { p -> if (c < 3) 1f else BUMP_FLOOR + (1 - BUMP_FLOOR) * sin(PI * (p + 0.5) / c).toFloat() }
 
         var cy0 = y0
         while (cy0 < y0 + height) {

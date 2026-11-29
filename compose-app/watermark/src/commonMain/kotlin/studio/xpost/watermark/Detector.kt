@@ -32,6 +32,15 @@ internal object Detector {
     /** Cell centres carry more signal than their edges after blur/resampling. */
     private val BIN_WEIGHT = DoubleArray(K * K) { val a = it % K; val b = it / K; (if (a == 0 || a == K - 1) 0.6 else 1.0) * (if (b == 0 || b == K - 1) 0.6 else 1.0) }
 
+    /** Sync strength above which a failed payload decode is retried with other cell readouts. */
+    private const val RETRY_Z = 5.0
+    /** Alternative in-cell weightings for the retry: centre bins only, and uniform. */
+    private val CENTER_WEIGHT = DoubleArray(K * K) { val a = it % K; val b = it / K; if (a in 1..K - 2 && b in 1..K - 2) 1.0 else 0.0 }
+    private val UNIFORM_WEIGHT = DoubleArray(K * K) { 1.0 }
+
+    /** Retry switch (CLI experiments). */
+    internal var retry = true
+
     /** Diagnostics hook (CLI/tests). */
     var debug: ((String) -> Unit)? = null
 
@@ -76,8 +85,17 @@ internal object Detector {
 
     /** Returns a result whose cellPx is (cell size * 1000) at this level; the caller rescales. */
     private fun tryDecode(y: FloatArray, w: Int, h: Int): WatermarkResult? {
-        val periods = findPeriods(y, w, h)
         val residuals = HashMap<Int, FloatArray>()
+        val first = findPeriods(y, w, h, padded = false)
+        tryPeriods(y, w, h, first, residuals)?.let { return it }
+        // Window just below a power of two: also search longer lags with a zero-padded window
+        // (less precise periods, so only as a fallback), skipping periods already tried.
+        if (min(min(w, h), 1024) and (min(min(w, h), 1024) - 1) == 0) return null
+        val more = findPeriods(y, w, h, padded = true).filter { p -> first.none { abs(it.lx - p.lx) < 0.5 && abs(it.ly - p.ly) < 0.5 } }
+        return tryPeriods(y, w, h, more, residuals)
+    }
+
+    private fun tryPeriods(y: FloatArray, w: Int, h: Int, periods: List<Period>, residuals: HashMap<Int, FloatArray>): WatermarkResult? {
         for (p in periods) {
             val cell = (p.lx + p.ly) / 2 / N
             val rad = max(1, cell.roundToInt())
@@ -101,7 +119,23 @@ internal object Detector {
                 }
                 if (axis == 0) lx = bestL else ly = bestL
             }
-            val d = decodePayload(best)
+            var d = decodePayload(best)
+            if (d == null && retry && best.z >= RETRY_Z) {
+                // Clear sync but no CRC: the sync-maximising period can be a little off at low SNR
+                // (misregistration across the region costs payload energy). Try a small grid of
+                // periods around it (half refinement steps), each with neighbouring phases/weights.
+                val hx = lx * lx / (12.0 * N * w)
+                val hy = ly * ly / (12.0 * N * h)
+                val grid = ArrayList<Pair<Int, Int>>()
+                for (j in -2..2) for (i in -2..2) grid += i to j
+                grid.sortBy { (i, j) -> i * i + j * j }
+                for ((i, j) in grid) {
+                    val f = fold(res, w, h, lx + i * hx, ly + j * hy)
+                    val a = if (i == 0 && j == 0) best else align(f, best) ?: continue
+                    d = (if (i == 0 && j == 0) null else decodePayload(a)) ?: retryPayload(f, a)
+                    if (d != null) { lx += i * hx; ly += j * hy; break }
+                }
+            }
             debug?.invoke("  refined lx=$lx ly=$ly z=${best.z} crc=${d != null}")
             if (d == null) continue
             val cellMilli = ((lx + ly) / 2 / N * 1000).roundToInt()
@@ -112,10 +146,18 @@ internal object Detector {
 
     // ------------------------------------------------------------------ period estimation
 
-    private fun findPeriods(y: FloatArray, w: Int, h: Int): List<Period> {
+    /**
+     * Candidate tile periods from square windows of n px. Unpadded, n = s is the largest power of
+     * two that fits and lags up to s/2 are searched. Padded, n is the full short side, zero-padded
+     * to the next power of two s, so a period up to ~n/2 is found even when n is just below a
+     * power of two (e.g. a 1x export cropped to 505 px, 128 px tiles).
+     */
+    private fun findPeriods(y: FloatArray, w: Int, h: Int, padded: Boolean): List<Period> {
+        var n = min(min(w, h), 1024)
+        if (n < 128) return emptyList()
         var s = 1
-        while (s * 2 <= min(min(w, h), 1024)) s *= 2
-        if (s < 128) return emptyList()
+        while (s < n) s *= 2
+        if (!padded && s > n) { s /= 2; n = s }
         // High-pass residual (pixel minus its 3x3 mean), clipped so strong edges don't dominate.
         val hp = FloatArray(w * h)
         for (yy in 1 until h - 1) for (xx in 1 until w - 1) {
@@ -131,19 +173,18 @@ internal object Detector {
         val power = DoubleArray(s * s)
         val re = DoubleArray(s * s)
         val im = DoubleArray(s * s)
-        val hann = DoubleArray(s) { 0.5 - 0.5 * cos(2 * PI * (it + 0.5) / s) }
+        val hann = DoubleArray(n) { 0.5 - 0.5 * cos(2 * PI * (it + 0.5) / n) }
         val long = max(w, h)
-        val windows = min(3, max(1, long / s))
+        val windows = min(3, max(1, long / n))
         for (wi in 0 until windows) {
             val (ox, oy) = if (w >= h) {
-                ((w - s) * (wi + 0.5) / windows).toInt().coerceIn(0, w - s) to (h - s) / 2
+                ((w - n) * (wi + 0.5) / windows).toInt().coerceIn(0, w - n) to (h - n) / 2
             } else {
-                (w - s) / 2 to ((h - s) * (wi + 0.5) / windows).toInt().coerceIn(0, h - s)
+                (w - n) / 2 to ((h - n) * (wi + 0.5) / windows).toInt().coerceIn(0, h - n)
             }
-            for (r in 0 until s) for (c in 0 until s) {
-                re[r * s + c] = hp[(oy + r) * w + ox + c] * hann[r] * hann[c]
-                im[r * s + c] = 0.0
-            }
+            re.fill(0.0)
+            im.fill(0.0)
+            for (r in 0 until n) for (c in 0 until n) re[r * s + c] = hp[(oy + r) * w + ox + c] * hann[r] * hann[c]
             fft.transform2d(re, im, false)
             for (i in 0 until s * s) power[i] += re[i] * re[i] + im[i] * im[i]
         }
@@ -413,6 +454,44 @@ internal object Detector {
             }
         }
         return best
+    }
+
+    /** Cell sums of the folded tile at sub-cell phase (px, py), which may lie outside [0, K). */
+    private fun cellsAt(f: DoubleArray, px: Int, py: Int, weight: DoubleArray): DoubleArray {
+        val cells = DoubleArray(N * N)
+        for (j in 0 until N) for (i in 0 until N) {
+            var s = 0.0
+            for (b in 0 until K) {
+                val row = (((j * K + py + b) % M + M) % M) * M
+                for (a in 0 until K) s += weight[b * K + a] * f[row + ((i * K + px + a) % M + M) % M]
+            }
+            cells[j * N + i] = s
+        }
+        return cells
+    }
+
+    /**
+     * The sync peak can sit one sub-bin off the best phase for the payload (blur, resampling, JPEG
+     * block edges), and heavily filtered images keep more signal in cell centres. When the CRC
+     * fails despite a clear sync peak, try neighbouring phases and other in-cell weightings. Each
+     * attempt is still CRC-24 checked (2^-24 false accepts per attempt; with the period grid in
+     * [tryPeriods] up to 25 x 27 attempts, and only after a sync peak of z >= [RETRY_Z], which the
+     * max over 16k alignments of an unmarked image exceeds well under 1% of the time).
+     */
+    private fun retryPayload(f: DoubleArray, a: Align): Codec.Decoded? {
+        for (weight in arrayOf(BIN_WEIGHT, CENTER_WEIGHT, UNIFORM_WEIGHT)) {
+            for (dy in -1..1) for (dx in -1..1) {
+                if (weight === BIN_WEIGHT && dx == 0 && dy == 0) continue
+                val cells = cellsAt(f, a.px + dx, a.py + dy, weight)
+                var e = 0.0
+                for (v in cells) e += v * v
+                val sigma = sqrt(e / cells.size)
+                if (sigma <= 0) continue
+                val d = decodePayload(Align(a.px + dx, a.py + dy, a.sx, a.sy, a.z, cells, sigma))
+                if (d != null) { debug?.invoke("  retry ok dx=$dx dy=$dy"); return d }
+            }
+        }
+        return null
     }
 
     private fun decodePayload(a: Align): Codec.Decoded? {
