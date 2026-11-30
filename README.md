@@ -88,6 +88,12 @@ Paste or share a link and the app designs the picture by itself; everything else
   (`encoder-worker.js`) that embeds the watermark and encodes PNG (own writer + `CompressionStream`),
   JPEG (own streaming encoder) or WebP (`OffscreenCanvas`) with metadata. The UI keeps running
   with a progress bar. Split export cuts only between lines/images.
+- **Full text, always**: nodes outside the strip being drawn are skipped (long articles), decided per
+  strip from the node's layout position (never from a cached layer's canvas matrix). Every export is
+  also checked before it is used: the worker looks for ink in the band of every laid-out text line,
+  and a picture with a blank line (or one drawn while a font or image arrived) is thrown away and
+  rendered again without culling; a pre-render that fails the check is never used. The e2e group
+  `completeness` exports long posts through every path and measures blank runs in the pictures.
 - **Fingerprint**: `POST /api/exports` stamp (or a local id when offline) in PNG `tEXt`/`iTXt`,
   JPEG XMP + COM, WebP XMP, plus an invisible watermark (`compose-app/watermark/`, decoder shared
   with `/admin`).

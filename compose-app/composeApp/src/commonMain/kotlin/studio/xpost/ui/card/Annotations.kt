@@ -259,7 +259,12 @@ fun AnnotatedGroup(anns: List<Ann>, family: FontFamily, originX: Float, originY:
     val vectors = anns.filter { it.kind != AnnKind.Blur }
     if (blurs.isEmpty() && vectors.isEmpty() && !guides) { card(); return }
     val tm = rememberTextMeasurer()
+    val d = androidx.compose.ui.platform.LocalDensity.current.density
     Layout(
+        // The export's ink check skips text under annotations (it may be blurred or covered on purpose).
+        modifier = Modifier.annotationMasks(LocalCuts.current) {
+            anns.map { a -> a.bounds().inflate(12f).let { Rect(it.left * d + originX, it.top * d + originY, it.right * d + originX, it.bottom * d + originY) } }
+        },
         content = {
             Box(
                 if (blurs.isEmpty()) Modifier else Modifier.drawWithContent {
@@ -279,7 +284,7 @@ fun AnnotatedGroup(anns: List<Ann>, family: FontFamily, originX: Float, originY:
                     },
                 ) {
                     // No culling / cut collection inside copies: the blur needs pixels just outside the strip.
-                    CompositionLocalProvider(LocalCullHeight provides null, LocalCuts provides null) { card() }
+                    CompositionLocalProvider(LocalStrip provides null, LocalCuts provides null) { card() }
                 }
             }
             Box(Modifier.drawWithContent {

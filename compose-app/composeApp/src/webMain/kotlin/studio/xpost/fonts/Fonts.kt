@@ -1,5 +1,7 @@
 package studio.xpost.fonts
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
@@ -36,6 +38,10 @@ enum class CardFont(val id: String, val label: String, val file: String?) {
 object FontLoader {
     private val loadedChunks = mutableSetOf<Int>()
 
+    /** Bumped whenever a font is registered: text drawn before and after may differ (exports key on it). */
+    var version by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
     suspend fun loadBase(resolver: FontFamily.Resolver): AppFonts = coroutineScope {
         val t0 = nowMs()
         val files = listOf("inter_regular", "inter_bold", "noto_sans_hebrew_regular", "noto_sans_hebrew_bold")
@@ -50,6 +56,7 @@ object FontLoader {
         )
         resolver.preload(inter)
         resolver.preload(hebrew)
+        version++
         reportNum("fontsBaseMs", nowMs() - t0)
         AppFonts(inter)
     }
@@ -66,6 +73,7 @@ object FontLoader {
         val fam = FontFamily(Font("${f.id}-400", r, FontWeight.Normal), Font("${f.id}-700", b, FontWeight.Bold))
         resolver.preload(fam)
         families[f] = fam
+        version++
         fam
     }
 
@@ -106,6 +114,7 @@ object FontLoader {
             resolver.preload(FontFamily(Font(if (i == MATH) "noto-math" else "emoji-$i", b)))
             loadedChunks += i
         }
+        version++
         reportNum("fontsEmojiMs", nowMs() - t0)
         need
     }

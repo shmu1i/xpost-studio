@@ -4,7 +4,6 @@ package studio.xpost.export
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.layout.Layout
@@ -28,6 +27,7 @@ import studio.xpost.ui.card.LocalDates
 import studio.xpost.ui.card.PostFrame
 import studio.xpost.ui.card.RenderDoc
 import studio.xpost.ui.card.SplitPage
+import studio.xpost.ui.card.StripWindow
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.ceil
@@ -63,7 +63,25 @@ class RenderInputs(
     val dates: DateFormatter,
 )
 
-class Encoded(val handle: Int, val width: Int, val height: Int, val bytes: Int, val watermarked: Boolean, val wmError: String)
+class Encoded(val handle: Int, val width: Int, val height: Int, val bytes: Int, val watermarked: Boolean, val wmError: String, val ink: Ink = Ink.NONE)
+
+/**
+ * Ink check of a rendered picture: every laid-out text line ([checked] of them) must show ink (a
+ * real luminance range) in its band of the bitmap. [missing] lines were blank; [firstMissingY] is
+ * the top of the first one (px), -1 if none.
+ */
+class Ink(val checked: Int, val missing: Int, val firstMissingY: Int) {
+    val ok: Boolean get() = missing == 0
+    override fun toString() = "$missing of $checked lines blank" + if (firstMissingY >= 0) " (first at y=$firstMissingY)" else ""
+
+    companion object {
+        val NONE = Ink(0, 0, -1)
+        fun parse(s: String): Ink = s.split('/').let { p -> if (p.size == 3) Ink(p[0].toInt(), p[1].toInt(), p[2].toInt()) else NONE }
+    }
+}
+
+/** A held render (raw pixels in the encoder worker) and its ink check. */
+class Held(val job: Int, val ink: Ink)
 
 /** Platform limits on output size (pixels), chosen before rendering so nothing runs out of memory. */
 object ScalePlanner {
@@ -104,9 +122,9 @@ object Exporter {
     }
 
     @Composable
-    private fun Provide(inp: RenderInputs, cuts: CutCollector?, backdrop: studio.xpost.style.BackdropPainter? = null, cull: Int? = null, content: @Composable () -> Unit) {
+    private fun Provide(inp: RenderInputs, cuts: CutCollector?, backdrop: studio.xpost.style.BackdropPainter? = null, cull: StripWindow? = null, content: @Composable () -> Unit) {
         CompositionLocalProvider(
-            studio.xpost.ui.card.LocalCullHeight provides cull,
+            studio.xpost.ui.card.LocalStrip provides cull,
             studio.xpost.style.LocalBackdropPainter provides backdrop,
             LocalFontFamilyResolver provides inp.resolver,
             LocalDates provides inp.dates,
@@ -136,7 +154,9 @@ object Exporter {
 
     /**
      * Renders [content] (a frame or split page of widthPx x heightPx) in strips into the encoder
-     * worker. Yields to the browser between strips so the UI stays responsive.
+     * worker. Yields to the browser between strips so the UI stays responsive. [safe] draws every
+     * node for every strip (no culling): slower for very long posts, used to redo a render whose
+     * ink check failed. The result's [Encoded.ink] says whether every text line got painted.
      */
     suspend fun renderToEncoder(
         inp: RenderInputs,
@@ -149,11 +169,12 @@ object Exporter {
         watermark: WatermarkSpec?,
         fileName: String,
         onProgress: (Float) -> Unit,
+        safe: Boolean = false,
         content: @Composable () -> Unit,
     ): Encoded {
         val stripH = stripHeight(widthPx, watermark?.align ?: 16)
         val job = Encoder.begin(format, widthPx, heightPx, quality, meta, watermark, fileName)
-        renderStrips(inp, scale, widthPx, heightPx, stripH, job, onProgress, 1, content)
+        renderStrips(inp, scale, widthPx, heightPx, stripH, job, onProgress, 1, safe, content)
         val e0 = nowMs()
         return Encoder.end(job).also { Stats.finish += nowMs() - e0 }
     }
@@ -173,19 +194,22 @@ object Exporter {
         pauseMs: Long,
         onProgress: (Float) -> Unit,
         content: @Composable () -> Unit,
-    ): Int {
+    ): Held {
         val job = Encoder.beginHold(widthPx, heightPx)
         try {
-            renderStrips(inp, scale, widthPx, heightPx, stripHeight(widthPx, align), job, onProgress, pauseMs, content)
-            Encoder.end(job)
-            return job
+            renderStrips(inp, scale, widthPx, heightPx, stripHeight(widthPx, align), job, onProgress, pauseMs, false, content)
+            return Held(job, Encoder.end(job).ink)
         } catch (e: Throwable) {
             Encoder.drop(job)
             throw e
         }
     }
 
-    /** Renders [content] strip by strip into worker job [job]. Yields [pauseMs] between strips so the UI stays responsive. */
+    /**
+     * Renders [content] strip by strip into worker job [job]. Yields [pauseMs] between strips so the UI
+     * stays responsive. After the first strip's layout, the position of every text line is sent to the
+     * worker, which checks the strips for ink there (see [Ink]). [safe]: no culling.
+     */
     private suspend fun renderStrips(
         inp: RenderInputs,
         scale: Float,
@@ -195,32 +219,40 @@ object Exporter {
         job: Int,
         onProgress: (Float) -> Unit,
         pauseMs: Long,
+        safe: Boolean,
         content: @Composable () -> Unit,
     ) {
-        val yState = mutableIntStateOf(0)
         val size = IntArray(2)
         var y = 0
         var t = 0L
         val sceneH = min(stripH, heightPx)
+        val strip = StripWindow(sceneH)
+        val lines = CutCollector().apply { collectLines = true }
         GlBackdrop.deviceWidth = widthPx
         GlBackdrop.deviceHeight = sceneH
         ImageComposeScene(widthPx, sceneH, Density(scale, 1f), content = {
-            Provide(inp, null, GlBackdrop, sceneH) {
+            Provide(inp, lines, GlBackdrop, if (safe) null else strip) {
                 Layout(content) { m, c ->
                     val p = m[0].measure(Constraints())
                     size[0] = p.width; size[1] = p.height
-                    layout(c.maxWidth, c.maxHeight) { p.place(0, -yState.intValue) }
+                    layout(c.maxWidth, c.maxHeight) { p.place(0, -strip.top.intValue) }
                 }
             }
         }).use { scene ->
             val l0 = nowMs()
             while (y < heightPx) {
-                yState.intValue = y
+                strip.top.intValue = y
                 val h = min(stripH, heightPx - y)
                 t += 16_000_000L
                 val r0 = nowMs()
                 val img = scene.render(t)
                 val r1 = nowMs()
+                if (y == 0) {
+                    // Laid out with the first strip at the top: root px = picture px. Later strips move
+                    // everything up, so the positions are taken now (and collection stops).
+                    Encoder.expect(job, lines.lineRects().filter { it.top >= 0f && it.bottom <= heightPx && it.right > 0f && it.left < widthPx })
+                    lines.collectLines = false
+                }
                 Encoder.strip(job, img, widthPx, h, y)
                 img.close()
                 Stats.render += r1 - r0
@@ -315,8 +347,13 @@ internal object Encoder {
         pm?.close()
     }
 
+    /** Text line boxes (picture px) the worker must find ink in; see [Ink]. */
+    fun expect(job: Int, lines: List<androidx.compose.ui.geometry.Rect>) {
+        encExpect(job, lines.joinToString(";") { "${it.left.toInt()},${it.top.toInt()},${ceil(it.right).toInt()},${ceil(it.bottom).toInt()}" })
+    }
+
     suspend fun end(job: Int): Encoded = suspendCancellableCoroutine { c ->
-        done[job] = { h, wmk, err -> done.remove(job); errors.remove(job); c.resume(Encoded(h, 0, 0, blobSize(h), wmk, err)) }
+        done[job] = { h, wmk, err -> done.remove(job); errors.remove(job); c.resume(Encoded(h, 0, 0, if (h > 0) blobSize(h) else 0, wmk, err, Ink.parse(encInk(job)))) }
         errors[job] = { msg -> done.remove(job); errors.remove(job); c.resumeWithException(RuntimeException(msg)) }
         encEnd(job)
     }
@@ -346,6 +383,8 @@ private fun encStripFromBytes(id: Int, bytes: org.khronos.webgl.Int8Array, width
     js("window.XPS.encStripFromBytes(id, bytes, width, height, y, bgra, cb)")
 
 private fun encEnd(id: Int): Unit = js("window.XPS.encEnd(id)")
+private fun encExpect(id: Int, lines: String): Unit = js("window.XPS.encExpect(id, lines)")
+private fun encInk(id: Int): String = js("window.XPS.encInk(id)")
 private fun encHold(w: Int, h: Int, onReady: (Boolean) -> Unit, onDone: (Int, Boolean, String) -> Unit, onError: (String) -> Unit): Int =
     js("window.XPS.encHold(w, h, onReady, onDone, onError)")
 private fun encFinalize(src: Int, spec: String, name: String, onDone: (Int, Boolean, String) -> Unit, onError: (String) -> Unit): Unit =

@@ -93,7 +93,7 @@
   };
 
   // --- encoder worker ---------------------------------------------------------------------
-  var worker = null, nextJob = 1, jobs = {};
+  var worker = null, nextJob = 1, jobs = {}, inks = {};
   function getWorker() {
     if (worker) return worker;
     worker = new Worker(new URL("encoder-worker.js", document.baseURI), { type: "module" });
@@ -102,8 +102,8 @@
       if (!j) return;
       if (m.ev === "ready") { j.watermark = m.watermark; j.onReady && j.onReady(m.watermark); }
       else if (m.ev === "ack") { j.inflight--; if (j.waiter && j.inflight < 2) { var w = j.waiter; j.waiter = null; w(); } }
-      else if (m.ev === "held") { delete jobs[m.id]; j.onDone(0, false, ""); }
-      else if (m.ev === "done") { delete jobs[m.id]; j.onDone(XPS.keep(m.blob, j.name), m.watermarked, m.wmError || ""); }
+      else if (m.ev === "held") { delete jobs[m.id]; if (m.ink) inks[m.id] = m.ink; j.onDone(0, false, ""); }
+      else if (m.ev === "done") { delete jobs[m.id]; if (m.ink) inks[m.id] = m.ink; j.onDone(XPS.keep(m.blob, j.name), m.watermarked, m.wmError || ""); }
       else if (m.ev === "error") { delete jobs[m.id]; (j.onError || function () {})(m.message); if (j.waiter) j.waiter(); }
     };
     worker.onerror = function (e) {
@@ -151,6 +151,15 @@
   };
 
   XPS.encEnd = function (id) { getWorker().postMessage({ cmd: "end", id: id }); };
+  /** Text line boxes ("l,t,r,b;..." picture px) the worker checks for ink before encoding (sent before the first strip). */
+  XPS.encExpect = function (id, lines) {
+    var a = lines ? lines.split(";").map(function (r) { return r.split(",").map(Number); }) : [];
+    var flat = new Int32Array(a.length * 4);
+    for (var i = 0; i < a.length; i++) flat.set(a[i], i * 4);
+    getWorker().postMessage({ cmd: "expect", id: id, lines: flat.buffer }, [flat.buffer]);
+  };
+  /** Ink check result of a finished job: "checked/missing/firstMissingY", or "" if none was made. */
+  XPS.encInk = function (id) { var r = inks[id] || ""; delete inks[id]; return r; };
 
   /** Starts a held render (raw pixels kept in the worker, see encoder-worker.js). Strips/end as for encBegin; onDone fires once all strips are in. */
   XPS.encHold = function (width, height, onReady, onDone, onError) {

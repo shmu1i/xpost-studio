@@ -24,6 +24,7 @@ import studio.xpost.data.DEFAULT_CAPTION
 import studio.xpost.data.fillCaption
 import studio.xpost.data.isDraft
 import studio.xpost.data.parsePostId
+import studio.xpost.fonts.FontLoader
 import studio.xpost.platform.browserLang
 import studio.xpost.platform.currentYear
 import studio.xpost.platform.deviceMemoryGb
@@ -86,6 +87,8 @@ data class RenderKey(
     val split: Boolean,
     /** [studio.xpost.data.ImageStore.version]: an image that arrives later changes the picture. */
     val images: Int,
+    /** [FontLoader.version]: a font (card font, emoji, symbols) that arrives later changes the picture. */
+    val fonts: Int,
 )
 
 /**
@@ -139,7 +142,10 @@ class ExportFlow(private val app: AppState) {
     private fun inputs(doc: RenderDoc, env: CardEnv) = RenderInputs(doc, env, app.resolver, viewerDates)
 
     private fun keyOf(doc: RenderDoc, env: CardEnv, scale: Float, split: Boolean) =
-        RenderKey(doc, env.look, env.layout, env.show, env.font, env.mono, scale, split, app.images.version)
+        RenderKey(doc, env.look, env.layout, env.show, env.font, env.mono, scale, split, app.images.version, FontLoader.version)
+
+    /** Images or fonts arrived since [key] was taken: pixels rendered for it may be a mix of before and after. */
+    private fun stale(key: RenderKey) = key.images != app.images.version || key.fonts != FontLoader.version
 
     private fun envFor(doc: RenderDoc, split: Boolean): CardEnv = app.env(doc).let { e -> if (split) e.copy(layout = e.layout.flat()) else e }
 
@@ -172,6 +178,9 @@ class ExportFlow(private val app: AppState) {
             while (true) {
                 delay(PRERENDER_DEBOUNCE_MS)
                 while (busy) delay(250)
+                // The fonts the picture needs come first (loading one bumps FontLoader.version, which
+                // restarts this wait with the new key).
+                app.ensureFonts()
                 val doc = s.third
                 val split = s.first.split
                 val env = envFor(doc, split)
@@ -216,6 +225,7 @@ class ExportFlow(private val app: AppState) {
                 t.failed = true
                 t.result.complete(null)
                 report("prerender", "error: ${e.message}")
+                if (e.message?.startsWith("ink check") == true) report("inkCheck", "prerender: ${e.message}")
             }
         }
         task = t
@@ -230,7 +240,7 @@ class ExportFlow(private val app: AppState) {
         val m = Exporter.measure(inp, scale)
         val plan = if (key.split) Splitter.plan(m, inp.env.layout.padding ?: 40f, null, m1.widthDp * 1.25f) else null
         val align = Watermark.stripAlign(Watermark.cellPxFor(scale))
-        val holds = mutableListOf<Int>()
+        val holds = mutableListOf<Held>()
         Stats.reset()
         try {
             if (plan == null) {
@@ -241,12 +251,16 @@ class ExportFlow(private val app: AppState) {
                     SplitPageContent(inp, m, plan, i)
                 }
             }
+            // Never keep a picture that may be incomplete: Save / Share / Copy then render it again.
+            if (stale(key)) throw IllegalStateException("fonts or images arrived during the render")
+            holds.firstOrNull { !it.ink.ok }?.let { throw IllegalStateException("ink check: ${it.ink}") }
         } catch (e: Throwable) {
-            holds.forEach(Encoder::drop)
+            holds.forEach { Encoder.drop(it.job) }
             throw e
         }
-        val t = mapOf("render" to nowMs() - t0, "mainRender" to Stats.render, "mainHandoff" to Stats.handoff, "gpuBackdrop" to Stats.gl, "loop" to Stats.loop, "yielded" to Stats.yielded, "strips" to Stats.strips.toDouble())
-        return Prepared(key, m, plan, holds, t)
+        val t = mapOf("render" to nowMs() - t0, "mainRender" to Stats.render, "mainHandoff" to Stats.handoff, "gpuBackdrop" to Stats.gl, "loop" to Stats.loop, "yielded" to Stats.yielded, "strips" to Stats.strips.toDouble(),
+            "inkChecked" to holds.sumOf { it.ink.checked }.toDouble(), "inkMissing" to 0.0, "safeRetry" to 0.0)
+        return Prepared(key, m, plan, holds.map { it.job }, t)
     }
 
     // ---------------------------------------------------------------------------- export
@@ -357,13 +371,28 @@ class ExportFlow(private val app: AppState) {
                 t["prepared"] = 0.0
                 renderLock.withLock {
                     Stats.reset()
+                    var checked = 0; var missing = 0; var retries = 0
                     for (i in 0 until n) {
                         label = if (plan == null) "Rendering…" else "Page ${i + 1} of $n…"
-                        val e = Exporter.renderToEncoder(inp, scale, pageW(), pageH(i), format, prefs.quality, meta, wm, name(i), { progress = (i + it) / n * 0.97f }) {
+                        suspend fun render(safe: Boolean) = Exporter.renderToEncoder(inp, scale, pageW(), pageH(i), format, prefs.quality, meta, wm, name(i), { progress = (i + it) / n * 0.97f }, safe) {
                             if (plan == null) studio.xpost.ui.card.PostFrame(inp.doc, inp.env) else SplitPageContent(inp, m, plan, i)
                         }
+                        var e = render(safe = false)
+                        // The full text, always: a picture with a blank text line (or drawn while a font or
+                        // image arrived) is thrown away and drawn again the safe way (no culling, new scene).
+                        if (!e.ink.ok || stale(key)) {
+                            report("inkCheck", "retry page ${i + 1}: ${if (stale(key)) "fonts or images arrived" else e.ink.toString()}")
+                            dropBlob(e.handle)
+                            retries++
+                            e = render(safe = true)
+                            if (!e.ink.ok) report("inkCheck", "still blank after the safe render, page ${i + 1}: ${e.ink}")
+                        }
+                        checked += e.ink.checked; missing += e.ink.missing
                         handles += e.handle; watermarked = watermarked && e.watermarked; bytes += e.bytes
                     }
+                    t["inkChecked"] = checked.toDouble()
+                    t["inkMissing"] = missing.toDouble()
+                    t["safeRetry"] = retries.toDouble()
                     t["render+encode"] = nowMs() - t2
                     t["mainRender"] = Stats.render
                     t["mainHandoff"] = Stats.handoff

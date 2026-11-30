@@ -11,7 +11,9 @@
 //   { cmd: "hold", id, width, height }  (then strip/end as above: keeps the raw pixels, encodes nothing)
 //   { cmd: "finalize", id, src: <held id>, format, quality, text, xmp, wm }  (watermark + encode a held render)
 //   { cmd: "drop", id }  (forget a held render)
-// Worker -> main: { ev: "ready", id, watermark: bool } | { ev: "ack", id, y } | { ev: "held", id } | { ev: "done", id, blob, mime, watermarked } | { ev: "error", id, message }
+//   { cmd: "expect", id, lines: ArrayBuffer of Int32 [left, top, right, bottom]... }  (text line boxes to check for ink; before the first strip)
+// Worker -> main: { ev: "ready", id, watermark: bool } | { ev: "ack", id, y } | { ev: "held", id, ink } | { ev: "done", id, blob, mime, watermarked, ink } | { ev: "error", id, message }
+//   ink: "checked/missing/firstMissingY" when lines were expected (see inkStrip), else null.
 
 let wm = null;
 const wmReady = import(new URL("wm/xps-watermark.mjs", self.location.href).href)
@@ -295,6 +297,38 @@ function addWebpXmp(b, w, h, xmp) {
   return new Blob([riff, ...parts], { type: "image/webp" });
 }
 
+/* -------------------------------------------------------------- ink check */
+// Every text line of the picture must have been painted: in the middle of its line box there must be
+// a real luminance range (glyphs against the card). A blank band means the text was never drawn.
+// Checked on the raw strips, before the watermark (whose +-1 changes are far below the threshold).
+const INK_RANGE = 32;
+function inkCheck(buf) { const lines = new Int32Array(buf); return { lines, n: lines.length / 4, inked: new Uint8Array(lines.length / 4) }; }
+function inkStrip(c, rgba, w, y0, nrows) {
+  const L = c.lines;
+  for (let i = 0; i < c.n; i++) {
+    if (c.inked[i]) continue;
+    const l = Math.max(0, L[4 * i]), r = Math.min(w, L[4 * i + 2]), t = L[4 * i + 1], b = L[4 * i + 3];
+    const lh = b - t;
+    const ys = Math.max(Math.floor(t + lh * 0.2), y0), ye = Math.min(Math.ceil(b - lh * 0.2), y0 + nrows);
+    if (ys >= ye || r - l < 1) continue;
+    let mn = 255, mx = 0;
+    for (let y = ys; y < ye && mx - mn < INK_RANGE; y++) {
+      for (let x = l, s = ((y - y0) * w + l) * 4; x < r; x++, s += 4) {
+        const v = (rgba[s] * 77 + rgba[s + 1] * 150 + rgba[s + 2] * 29) >> 8;
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+      }
+    }
+    if (mx - mn >= INK_RANGE) c.inked[i] = 1;
+  }
+}
+function inkResult(c) {
+  if (!c) return null;
+  let missing = 0, first = -1;
+  for (let i = 0; i < c.n; i++) if (!c.inked[i]) { missing++; if (first < 0 || c.lines[4 * i + 1] < first) first = c.lines[4 * i + 1]; }
+  return `${c.n}/${missing}/${first}`;
+}
+
 /* ------------------------------------------------------------------ jobs */
 const jobs = new Map();
 let queue = Promise.resolve();
@@ -350,8 +384,14 @@ async function handle(m) {
   if (m.cmd === "finalize") { await finalize(m); return; }
   const h = held.get(m.id);
   if (h) {
-    if (m.cmd === "strip") { h.strips.push({ y: m.y, height: m.height, rgba: new Uint8Array(m.rgba) }); self.postMessage({ ev: "ack", id: m.id, y: m.y + m.height }); }
-    else if (m.cmd === "end") { h.done = true; self.postMessage({ ev: "held", id: m.id }); }
+    if (m.cmd === "expect") h.check = inkCheck(m.lines);
+    else if (m.cmd === "strip") {
+      const rgba = new Uint8Array(m.rgba);
+      if (h.check) inkStrip(h.check, rgba, h.width, m.y, m.height);
+      h.strips.push({ y: m.y, height: m.height, rgba });
+      self.postMessage({ ev: "ack", id: m.id, y: m.y + m.height });
+    }
+    else if (m.cmd === "end") { h.done = true; self.postMessage({ ev: "held", id: m.id, ink: inkResult(h.check) }); h.check = null; }
     return;
   }
   if (m.cmd === "begin") {
@@ -368,8 +408,10 @@ async function handle(m) {
   }
   const job = jobs.get(m.id);
   if (!job) return;
+  if (m.cmd === "expect") { job.check = inkCheck(m.lines); return; }
   if (m.cmd === "strip") {
     const rgba = new Uint8Array(m.rgba);
+    if (job.check) inkStrip(job.check, rgba, job.m.width, m.y, m.height);
     if (job.useWm) {
       try { wm.embedWatermark(rgba, job.m.width, m.height, m.y, job.m.height, job.m.wm.exportId, job.m.wm.cellPx); }
       catch (err) { job.useWm = false; job.wmError = String(err && err.message || err); }
@@ -384,6 +426,6 @@ async function handle(m) {
   if (m.cmd === "end") {
     const blob = await job.writer.finish();
     jobs.delete(m.id);
-    self.postMessage({ ev: "done", id: m.id, blob, mime: blob.type, watermarked: job.useWm, wmError: job.wmError });
+    self.postMessage({ ev: "done", id: m.id, blob, mime: blob.type, watermarked: job.useWm, wmError: job.wmError, ink: inkResult(job.check) });
   }
 }

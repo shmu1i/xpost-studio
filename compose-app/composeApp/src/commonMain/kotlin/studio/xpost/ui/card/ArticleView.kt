@@ -130,7 +130,7 @@ private fun ArticleImage(m: ArticleMedia) {
     val ratio = m.asMedia().ratio.coerceIn(0.6f, 3.5f)
     val bmp = env.images.bitmap(mediaUrl(m.url))
     val r = env.e(0.7f)
-    Box(Modifier.fillMaxWidth().aspectRatio(ratio).cullOffscreen(LocalCullHeight.current).clip(RoundedCornerShape(r)).background(mix(env.c.surface.copy(alpha = 1f), env.c.secondary, 0.15f)).atomic(LocalCuts.current)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(ratio).cullOffscreen(LocalStrip.current).clip(RoundedCornerShape(r)).background(mix(env.c.surface.copy(alpha = 1f), env.c.secondary, 0.15f)).atomic(LocalCuts.current)) {
         if (bmp != null) Image(BitmapPainter(bmp, filterQuality = FilterQuality.High), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 }

@@ -1,11 +1,12 @@
 // End-to-end checks for the Compose app at a 390x844 touch viewport.
 // Usage: BASE_URL=http://localhost:8090 node scripts/app-e2e.mjs [group,...]
-// Groups: posts quotes controls ui export split taps share (share target + Share button) contrast forcedark frames edit draft draw uidark qa. Output: test-output/e2e (screenshots, exports, results.json).
+// Groups: posts quotes controls ui export split taps share (share target + Share button) contrast forcedark frames edit draft draw uidark qa
+//   completeness (long posts: every line of text in every export path). Output: test-output/e2e (screenshots, exports, results.json).
 import { chromium } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PHONE, cmd, exportOnce, findChrome, openApp, waitPost, waitXps, xps } from "./app-test.mjs";
+import { PHONE, cmd, exportOnce, findChrome, markTestExports, openApp, waitPost, waitXps, xps } from "./app-test.mjs";
 
 const BASE = (process.env.BASE_URL ?? "http://localhost:8090").replace(/\/$/, "");
 const READY_BUTTON_Y = 690; // "Ready — tap to share" in the ready sheet at 390x844
@@ -171,7 +172,8 @@ try {
     await waitPost(page, POSTS.long);
     for (const s of [2, 3]) {
       const e = await exportOnce(page, "png", s);
-      check("export", `long post ${s}x`, e.files?.length === 1, { w: e.width, h: e.height, total: e.timings.total, mainRender: e.timings.mainRender, strips: e.timings.strips });
+      check("export", `long post ${s}x`, e.files?.length === 1 && e.timings.inkChecked > 0 && e.timings.inkMissing === 0 && e.timings.safeRetry === 0,
+        { w: e.width, h: e.height, total: e.timings.total, mainRender: e.timings.mainRender, strips: e.timings.strips, inkChecked: e.timings.inkChecked, safeRetry: e.timings.safeRetry });
     }
     const big = POSTS.articleLarge;
     await page.evaluate(() => { window.__xps.postId = undefined; });
@@ -187,6 +189,7 @@ try {
     await waitPost(page, POSTS.long);
     const e = await exportOnce(page, "png", 2, true);
     check("split", "long post split into pages", e.pages > 1 && e.files?.length === 1 && e.files[0].endsWith(".zip"), { pages: e.pages, files: e.files });
+    check("split", "every page passed the ink check the first time", e.timings?.inkChecked > 0 && e.timings.inkMissing === 0 && e.timings.safeRetry === 0, { inkChecked: e.timings?.inkChecked, inkMissing: e.timings?.inkMissing, safeRetry: e.timings?.safeRetry });
     if (e.files?.[0]?.endsWith(".zip")) {
       const dir = join(OUT, "split");
       mkdirSync(dir, { recursive: true });
@@ -651,6 +654,150 @@ try {
     await cmd(page, "submit:https://xcancel.com/jack/status/20");
     await waitPost(page, "20");
     check("qa", "xcancel.com links open", true);
+  }
+
+  if (want("completeness")) {
+    // The #1 rule: the full post text, always. Long posts through every export path (Copy / Save /
+    // Share, with and without the background pre-render), at 1x / 2x / 3x, PNG / JPEG / WebP, with the
+    // Android and Mac frames. No OCR: in each picture, no blank vertical run inside the card may exceed
+    // 2.5 line pitches (images, avatars and lines count as ink), the lower part of the card must still
+    // carry text, and the app's own ink check (every laid-out line painted) must have passed.
+    const dir = join(OUT, "completeness");
+    mkdirSync(dir, { recursive: true });
+    const only = process.env.COMPLETENESS_POSTS?.split(","); // e.g. COMPLETENESS_POSTS=thread,article
+    const LONG = [
+      { id: "2126123713355772052", name: "sarosi-3998" },
+      { id: "2015883857489522876", name: "karpathy-6451" },
+      { id: "2126669478419386632", name: "writer-4421" },
+      { id: "2122233780371083553", name: "weeks-4997" },
+      { id: "2126710228506779999", name: "hebrew-2359" },
+      { id: POSTS.article, name: "article" },
+      { id: POSTS.thread, name: "thread", show: { thread: true } },
+    ];
+    const BTN = { copy: [147, 804], share: [227, 804], save: [333, 804] };
+    const FMTS = ["png", "jpg", "webp"];
+    async function context() {
+      const c = await browser.newContext({ ...PHONE, permissions: ["clipboard-read", "clipboard-write"] });
+      await markTestExports(c);
+      await c.addInitScript(() => {
+        window.__shares = [];
+        Navigator.prototype.canShare = function (d) { return !!(d && (d.files || d.text || d.url)); };
+        Navigator.prototype.share = async function (d) {
+          const f = d.files[0];
+          const buf = new Uint8Array(await f.arrayBuffer());
+          let s = "";
+          for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+          window.__shares.push({ name: f.name, type: f.type, b64: btoa(s) });
+        };
+      });
+      const p = await c.newPage();
+      p.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+      return { c, p };
+    }
+    /** Sets the prefs; "pre" then waits until the background pre-render of exactly these settings is held. */
+    async function setup(p, prefs, pre) {
+      await p.evaluate(() => { window.__xps.prerender = undefined; });
+      await cmd(p, "prefs:" + JSON.stringify(prefs));
+      if (pre) {
+        // No report when the held picture already matches (same key): then nothing changes.
+        await p.waitForFunction(() => window.__xps.prerender === "ready" || String(window.__xps.prerender).startsWith("error"), null, { timeout: 180_000 }).catch(() => {});
+        await p.waitForTimeout(300);
+      }
+    }
+    /** One tap on Copy / Save / Share; returns the picture (bytes) and the export report. */
+    async function tapExport(p, action) {
+      await p.evaluate(() => { window.__xps.exportState = undefined; window.__xps.export = undefined; window.__xps.inkCheck = undefined; window.__shares.length = 0; });
+      await p.touchscreen.tap(...BTN[action]);
+      await p.waitForFunction(() => window.__xps.exportState === "done" || String(window.__xps.exportState ?? "").startsWith("error"), null, { timeout: 300_000 });
+      const state = await xps(p, "exportState");
+      if (state !== "done") return { error: state };
+      let bytes;
+      if (action === "copy") {
+        await p.waitForTimeout(300);
+        bytes = await p.evaluate(async () => {
+          const items = await navigator.clipboard.read();
+          const buf = new Uint8Array(await (await items[0].getType("image/png")).arrayBuffer());
+          let s = "";
+          for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+          return btoa(s);
+        });
+      } else {
+        // A long render can outlast the tap's activation: then the "Ready" sheet asks for one more tap.
+        const got = await p.waitForFunction(() => window.__shares.length > 0, null, { timeout: 4000 }).then(() => true).catch(() => false);
+        if (!got) {
+          await p.waitForFunction(() => { window.__xpsCmd = "env"; return window.__xps.env && JSON.parse(window.__xps.env).sheet === "Ready"; }, null, { timeout: 30_000, polling: 300 }).catch(() => {});
+          await p.waitForTimeout(500);
+          await p.touchscreen.tap(195, READY_BUTTON_Y);
+          await p.waitForFunction(() => window.__shares.length > 0, null, { timeout: 30_000 });
+        }
+        bytes = await p.evaluate(() => window.__shares[0].b64);
+      }
+      const ex = JSON.parse(await xps(p, "export"));
+      return { bytes: Buffer.from(bytes, "base64"), ex, inkLog: await xps(p, "inkCheck") };
+    }
+    const analyze = (file, ex) => JSON.parse(execFileSync("python3", ["-I", join(process.cwd(), "scripts/ink_runs.py"), file, String(ex.contentX), String(ex.contentY), String(ex.scale)]).toString());
+    function judge(label, file, r, wantPrepared, expectRetry = false) {
+      if (r.error) { check("completeness", label, false, r.error); return; }
+      const a = analyze(file, r.ex);
+      const pitch = Math.min(Math.max(a.pitchDp, 16), 34);
+      const t = r.ex.timings;
+      const pathOk = wantPrepared === undefined || t.prepared === (wantPrepared ? 1 : 0);
+      const inkOk = t.inkChecked > 0 && t.inkMissing === 0 && (expectRetry ? t.safeRetry >= 1 : t.safeRetry === 0);
+      const ok = a.maxBlankDp <= 2.5 * pitch && a.bottomInk >= 0.15 && pathOk && inkOk;
+      check("completeness", label, ok, { maxBlankDp: a.maxBlankDp, limitDp: +(2.5 * pitch).toFixed(1), blankAtDp: a.blankAtDp, bottomInk: a.bottomInk, cardHdp: a.cardHdp,
+        size: `${r.ex.width}x${r.ex.height}`, origin: [r.ex.contentX, r.ex.contentY, r.ex.scale], prepared: t.prepared, inkChecked: t.inkChecked, inkMissing: t.inkMissing, safeRetry: t.safeRetry, inkLog: r.inkLog, file });
+    }
+    const toastGone = (p) => p.waitForTimeout(3200); // the "Copied"/"Saved" toast covers the bottom row
+
+    for (const [k, post] of LONG.entries()) {
+      if (only && !only.includes(post.name)) continue;
+      const { c, p } = await context();
+      await p.goto(`${BASE}/?id=${post.id}`);
+      await waitPost(p, post.id);
+      const base = { show: post.show ?? {} };
+      const fmt = FMTS[k % FMTS.length];
+      // [action, prefs, pre-rendered?] — consecutive steps change the render key, so "now" never finds a held picture.
+      const steps = [
+        ["copy", { window: "android", scale: 2 }, true],
+        ["share", { window: "android", scale: 2 }, true],
+        ["save", { window: "mac", scale: 1 }, false],
+        ["copy", { window: "mac", scale: 1 }, true],
+        ["copy", { window: "android", scale: 1 }, false],
+        ["share", { window: "mac", scale: 2, format: fmt }, false],
+        ["save", { window: "mac", scale: 2, format: fmt }, true],
+      ];
+      if (k === 0) steps.push(["copy", { window: "android", scale: 3 }, false], ["save", { window: "android", scale: 3, format: "jpg" }, true]);
+      let last = null;
+      for (const [action, prefs, pre] of steps) {
+        const label = `${post.name} ${action} ${prefs.window} ${prefs.scale}x ${action === "copy" ? "png" : prefs.format ?? "png"} ${pre ? "pre-rendered" : "rendered on tap"}`;
+        await toastGone(p);
+        const all = JSON.stringify({ ...base, ...prefs });
+        if (all !== last) await setup(p, { ...base, ...prefs }, pre); // same settings: the held picture is still there
+        last = all;
+        const r = await tapExport(p, action);
+        const ext = r.ex?.format === "jpg" ? "jpg" : r.ex?.format ?? "png";
+        const file = join(dir, `${post.name}-${action}-${prefs.window}-${prefs.scale}x-${pre ? "pre" : "tap"}.${ext}`);
+        if (r.bytes) writeFileSync(file, r.bytes);
+        judge(label, file, r, pre);
+      }
+      // The safety net: with culling broken on purpose (the old bug), the pre-render must be refused and
+      // the export re-rendered the safe way, still with every line.
+      if (k === 0 || post.name === "article") {
+        await cmd(p, "fault:cull");
+        await toastGone(p);
+        await cmd(p, "prefs:" + JSON.stringify({ ...base, window: "mac", scale: 1.5 })); // a new key, so a new pre-render follows
+        await p.waitForTimeout(200);
+        await setup(p, { ...base, window: "android", scale: 2 }, true);
+        const pr = await xps(p, "prerender");
+        check("completeness", `${post.name} broken culling: pre-render refused by the ink check`, String(pr).startsWith("error: ink check"), pr);
+        const r = await tapExport(p, "copy");
+        const file = join(dir, `${post.name}-fault-copy-android-2x.png`);
+        if (r.bytes) writeFileSync(file, r.bytes);
+        judge(`${post.name} broken culling: Copy re-renders safely, full text`, file, r, false, true);
+        await cmd(p, "fault:off");
+      }
+      await c.close();
+    }
   }
 } finally {
   writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 1));
