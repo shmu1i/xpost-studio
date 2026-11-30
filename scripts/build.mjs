@@ -124,7 +124,9 @@ console.log(`\nDone: dist/ ${(total.bytes / 1024 / 1024).toFixed(1)} MB in ${tot
  */
 function buildHeaders(composeText) {
   const IMMUTABLE = "public, max-age=31536000, immutable";
-  const SHORT = "public, max-age=3600";
+  // Unhashed files keep their URL across deploys: always revalidate (a cheap 304 via ETag), so a
+  // deploy is never hidden behind an hour of HTTP cache.
+  const REVALIDATE = "no-cache";
   const composeRules = parseHeaders(composeText);
   const covered = (path) => composeRules.some((r) => globToRegex(r.path).test(path) && r.headers.some((h) => /^cache-control$/i.test(h.name)));
 
@@ -142,14 +144,14 @@ function buildHeaders(composeText) {
   for (const p of ["/", "/index.html", "/sw.js", "/manifest.webmanifest"]) add(p, "Cache-Control: no-cache");
   // Content-addressed folders.
   for (const dir of ["classic/assets", "fonts", "emoji"]) if (existsSync(join(DIST, dir))) add(`/${dir}/*`, `Cache-Control: ${IMMUTABLE}`);
-  if (existsSync(join(DIST, "composeResources"))) add("/composeResources/*", `Cache-Control: ${SHORT}`);
+  for (const dir of ["composeResources", "wm", "icons"]) if (existsSync(join(DIST, dir))) add(`/${dir}/*`, `Cache-Control: ${REVALIDATE}`);
   add("/admin/*", "Cache-Control: no-store");
-  // Root-level files: hashed names are immutable, the rest (loader scripts, skiko glue) short-lived.
+  // Root-level files: hashed names are immutable, the rest (loader scripts, skiko glue) revalidate.
   for (const name of readdirSync(DIST).sort()) {
     const full = join(DIST, name);
     if (statSync(full).isDirectory() || name.startsWith("_") || name.startsWith(".") || name === "index.html") continue;
     if (["sw.js", "manifest.webmanifest"].includes(name)) continue;
-    add(`/${name}`, `Cache-Control: ${isHashed(name) ? IMMUTABLE : SHORT}`);
+    add(`/${name}`, `Cache-Control: ${isHashed(name) ? IMMUTABLE : REVALIDATE}`);
   }
   const all = [composeText.trim(), ...rules].filter(Boolean);
   if (all.length > 100) warn(`_headers has ${all.length} rules; Pages allows 100.`);

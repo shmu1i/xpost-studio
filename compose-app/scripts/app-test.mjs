@@ -32,8 +32,26 @@ export const PHONE = {
   userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
 };
 
+/**
+ * Marks every export this context makes as a test export, so test runs don't count in the admin
+ * stats. The worker treats a POST /api/exports as a test when its User-Agent says HeadlessChrome
+ * (our contexts emulate phone/desktop UAs, so the token is added to that request only), or when it
+ * carries X-XPS-Test: 1 with the admin token: sent when ADMIN_TOKEN is set, which also lifts the
+ * per-IP export rate limit for the run. Only /api/exports is touched; the page's UA is unchanged.
+ */
+export async function markTestExports(ctx, token = process.env.ADMIN_TOKEN) {
+  await ctx.route(/\/api\/exports(?:[?#]|$)/, (route) => {
+    const headers = { ...route.request().headers() };
+    const ua = headers["user-agent"] ?? "";
+    if (!/HeadlessChrome/.test(ua)) headers["user-agent"] = `${ua} HeadlessChrome`.trim();
+    if (token) { headers["x-xps-test"] = "1"; headers.authorization = `Bearer ${token}`; }
+    return route.continue({ headers });
+  });
+}
+
 export async function openApp(browser, path = "/", opts = {}) {
   const ctx = await browser.newContext({ ...PHONE, acceptDownloads: true, permissions: ["clipboard-read", "clipboard-write"], ...opts });
+  await markTestExports(ctx);
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
   page.on("console", (m) => (m.type() === "error" || m.text().startsWith("XPS")) && console.log("CONSOLE", m.type(), m.text().slice(0, 300)));

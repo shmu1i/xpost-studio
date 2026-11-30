@@ -62,7 +62,9 @@ try {
   check("/admin redirects to /admin/", [301, 302, 307, 308].includes(adminNoSlash.status) && /\/admin\/$/.test(adminNoSlash.headers.get("location") ?? ""), `${adminNoSlash.status} ${adminNoSlash.headers.get("location")}`);
   const admin = await head("/admin/");
   check("/admin/ is no-store", admin.status === 200 && /no-store/.test(admin.headers.get("cache-control") ?? ""), admin.headers.get("cache-control"));
-  const wasmRes = await fetch(BASE + "/skiko.wasm", { headers: { "Accept-Encoding": "br, gzip" } });
+  // Wasm files have content-hashed names: take one from the page's preload list.
+  const wasmName = /__xpsWasmPreload=\["([^"]+\.wasm)"/.exec(await (await fetch(BASE + "/")).text())?.[1] ?? "missing.wasm";
+  const wasmRes = await fetch(BASE + "/" + wasmName, { headers: { "Accept-Encoding": "br, gzip" } });
   check("wasm served as application/wasm", wasmRes.headers.get("content-type")?.startsWith("application/wasm"), `${wasmRes.headers.get("content-type")} enc=${wasmRes.headers.get("content-encoding")} cc=${wasmRes.headers.get("cache-control")}`);
 
   // 1. Classic app loads and fetches /api/tweet/20.
@@ -104,8 +106,10 @@ try {
     await page.waitForTimeout(500);
     await page.screenshot({ path: join(OUT, `${label}-stats.png`), fullPage: true });
 
-    // 4. Exports list + filters.
+    // 4. Exports list + filters. Test runs' own exports are hidden by default: include them here.
     await page.click('.tabs button[data-tab="exports"]');
+    await page.check("#include-tests");
+    await page.waitForTimeout(800);
     await page.waitForFunction(() => document.querySelector("#exports-list .rec, #exports-list .empty"), null, { timeout: 15_000 });
     const n = (await page.$$("#exports-list .rec")).length;
     check(`[${label}] exports list renders`, n > 0, `${n} records`);

@@ -61,7 +61,7 @@ function preflight(request: Request, pathname: string): Response {
     headers: {
       "Access-Control-Allow-Origin": origin!,
       "Access-Control-Allow-Methods": pathname === "/api/exports" ? "POST, OPTIONS" : "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Allow-Headers": pathname === "/api/exports" ? "Content-Type, Authorization, X-XPS-Test" : "Content-Type, Authorization",
       "Access-Control-Max-Age": "86400",
       Vary: "Origin",
     },

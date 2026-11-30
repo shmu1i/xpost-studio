@@ -28,7 +28,7 @@ The XPost Studio Worker serves the editor and a small JSON API under `/api/*`.
 | `POST /api/exports` | the deployment's own origin (`PUBLIC_ORIGIN`), `http(s)://localhost:<any port>`, `127.0.0.1`, `[::1]` | `POST, OPTIONS` |
 | `GET /api/admin/*` | same as `POST /api/exports` | `GET, OPTIONS` |
 
-Preflight for the restricted endpoints returns `403` for other origins; a POST carrying a foreign `Origin` header is rejected with `403`. Requests without an `Origin` header (curl, native apps) are allowed. Allowed request headers: `Content-Type, Authorization`.
+Preflight for the restricted endpoints returns `403` for other origins; a POST carrying a foreign `Origin` header is rejected with `403`. Requests without an `Origin` header (curl, native apps) are allowed. Allowed request headers: `Content-Type, Authorization` (plus `X-XPS-Test` for `POST /api/exports`).
 
 ---
 
@@ -339,6 +339,7 @@ POST /api/exports
 - `exportId`: 12 URL-safe random chars (72 bits).
 - `stamp`: `XS1-<exportId>-<6 chars>`, 23 ASCII chars. The last part is an HMAC of the id, which lets the admin lookup tell a real stamp from a forged one. Embed it in PNG `tEXt`, JPEG/WebP EXIF/XMP and the invisible watermark.
 - The server also stores `CF-Connecting-IP`, `request.cf` country, region, city, ASN and AS organization, `User-Agent`, `Referer`, `Origin` and the time.
+- **Test exports.** An export is stored with `is_test = 1` when its `User-Agent` contains `HeadlessChrome` (Playwright/Puppeteer headless), or when the request sends `X-XPS-Test: 1` together with a valid `Authorization: Bearer <ADMIN_TOKEN>` (so a headed test browser can opt in, but nobody else can hide their exports). Test exports get a real `exportId` and `stamp` like any other, but the admin stats and log leave them out unless `includeTests=1`. Only requests with the valid admin token are exempt from the rate limit; a headless User-Agent alone is not.
 
 Errors: `400` (validation, with a message naming the field), `403` (origin not allowed), `405`, `413` (body too large), `415` (not JSON), `429` (rate limit: 30 per minute and 1000 per day per IP; has `Retry-After: 60`), `500`.
 
@@ -348,6 +349,8 @@ Errors: `400` (validation, with a message naming the field), `403` (origin not a
 
 Both require `Authorization: Bearer <ADMIN_TOKEN>` (Worker secret). They return `401` with `WWW-Authenticate` for a wrong or missing token, and `503` if the secret is not set. Responses are `Cache-Control: no-store`.
 
+Both leave out test exports (see `POST /api/exports`) unless `includeTests=1` is passed. A lookup by `stamp` or `exportId` always finds the export, test or not, so test images still verify.
+
 ### `GET /api/admin/exports`
 
 | Param | Default | Notes |
@@ -356,6 +359,7 @@ Both require `Authorization: Bearer <ADMIN_TOKEN>` (Worker secret). They return 
 | `cursor` | none | `nextCursor` from the previous page (newest first). |
 | `stamp` | none | Look up the export behind a stamp found in an image. Adds `stampValid: boolean` to the response. |
 | `exportId`, `postId`, `ip`, `country` | none | Exact-match filters. |
+| `includeTests` | off | `1` also lists test exports. |
 
 ```json
 { "ok": true,
@@ -363,10 +367,10 @@ Both require `Authorization: Bearer <ADMIN_TOKEN>` (Worker secret). They return 
                "ip": "203.0.113.7", "country": "US", "region": "New Jersey", "city": "Lakewood", "asn": 701,
                "asOrganization": "Verizon Business", "userAgent": "Mozilla/5.0 ...", "referer": null, "origin": null,
                "postId": null, "format": "jpeg", "scale": 1.5, "width": 1080, "height": 1350, "theme": null,
-               "clientLang": "en-US", "clientTz": "UTC", "viewportWidth": 390, "viewportHeight": 844 } ],
+               "clientLang": "en-US", "clientTz": "UTC", "viewportWidth": 390, "viewportHeight": 844, "isTest": false } ],
   "nextCursor": "MTc5NTk3MjUzMzEyNDpmSGlEQlhFc3pwelI" }
 ```
-Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `scale`, `width` and `height` is nullable. `nextCursor` is `string | null`.
+Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `scale`, `width`, `height` and `isTest` is nullable. `nextCursor` is `string | null`.
 
 ### `GET /api/admin/stats`
 
@@ -374,9 +378,10 @@ Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `s
 |---|---|---|
 | `days` | 30 | 1-366, the window for everything except `total`. |
 | `top` | 20 | 1-100, the length of `topPosts` and `countries`. |
+| `includeTests` | off | `1` counts test exports too. The response echoes it as `includeTests: boolean`. |
 
 ```json
-{ "ok": true, "days": 7, "total": 30, "totalInRange": 30,
+{ "ok": true, "days": 7, "includeTests": false, "total": 30, "totalInRange": 30,
   "perDay": [ { "day": "2026-11-29", "count": 30 } ],
   "topPosts": [ { "postId": "20", "count": 27 } ],
   "countries": [ { "country": "US", "count": 30 } ],

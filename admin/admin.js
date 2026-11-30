@@ -115,13 +115,16 @@ for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("c
 /* ------------------------------------------------------------------ stats */
 
 $("days").addEventListener("change", () => loadStats());
+// Test exports (headless browsers, X-XPS-Test) are left out unless this is on. It starts off on every visit.
+const includeTests = () => ($("include-tests").checked ? 1 : null);
+$("include-tests").addEventListener("change", () => { loadStats(); loadExports(true); });
 
 async function loadStats() {
   const days = Number($("days").value);
   const errBox = $("stats-error");
   show(errBox, false);
   try {
-    const s = await api("/api/admin/stats", { days, top: 10 });
+    const s = await api("/api/admin/stats", { days, top: 10, includeTests: includeTests() });
     renderTiles(s, days);
     renderChart(s.perDay, days);
     renderBars($("top-posts"), s.topPosts.map((p) => ({
@@ -232,7 +235,7 @@ async function loadExports(reset) {
   const more = $("more");
   more.disabled = true;
   try {
-    const r = await api("/api/admin/exports", { limit: 50, cursor, ...filters });
+    const r = await api("/api/admin/exports", { limit: 50, cursor, includeTests: includeTests(), ...filters });
     if (reset) list.replaceChildren();
     if (r.stampValid !== undefined) {
       note.textContent = r.stampValid ? "Stamp signature is valid (issued by this server)." : "Stamp signature is NOT valid: it was not issued by this server, or the key changed.";
@@ -257,6 +260,7 @@ function recordCard(x) {
   return h("article", { class: "rec" },
     h("div", { class: "rec-head" },
       h("span", { class: "rec-id" }, x.stamp),
+      x.isTest ? h("span", { class: "chip warn", title: "Made by an automated test: not counted in the stats" }, "test") : null,
       h("span", { class: "rec-time" }, dateTime(x.createdAt)),
     ),
     h("div", { class: "rec-grid" },

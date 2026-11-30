@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execSync } from "node:child_process";
+import { markTestExports } from "./app-test.mjs";
 
 const MODE = process.argv[2] ?? "smoke";
 const BASE = process.argv[3] ?? "http://localhost:8090";
@@ -34,6 +35,7 @@ async function launch() {
 
 async function newPage(browser, { throttle = null, cpu = 1, phone = true } = {}) {
   const ctx = await browser.newContext({ ...(phone ? PHONE : { viewport: { width: 1280, height: 900 } }), acceptDownloads: true });
+  await markTestExports(ctx);
   const page = await ctx.newPage();
   const cdp = await ctx.newCDPSession(page);
   await cdp.send("Network.enable");

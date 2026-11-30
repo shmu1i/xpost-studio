@@ -16,6 +16,27 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <!--XPS:PRELOAD-->
   <script>
+    // Escape hatch for a stuck install: /?fresh=1 removes the service worker and its caches
+    // (not the user's settings), then reloads the same URL without the parameter.
+    (function () {
+      var q; try { q = new URLSearchParams(location.search); } catch (e) { return; }
+      if (q.get("fresh") !== "1") return;
+      window.__xpsFresh = true;
+      q.delete("fresh");
+      var clean = location.pathname + (String(q) ? "?" + q : "") + location.hash, jobs = [], gone = false;
+      var go = function () { if (!gone) { gone = true; location.replace(clean); } };
+      try { sessionStorage.removeItem("xps:swreload"); } catch (e) {}
+      try {
+        var sw = navigator.serviceWorker;
+        if (sw && sw.getRegistrations) jobs.push(sw.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+        if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf("xps-") === 0 || k === "compose_web_resources_cache"; }).map(function (k) { return caches.delete(k); })); }));
+      } catch (e) {}
+      Promise.all(jobs).then(go, go);
+      setTimeout(go, 4000);
+      try { window.stop(); } catch (e) {} // don't start the (possibly old) app meanwhile
+    })();
+  </script>
+  <script>
     // Runs before anything else: theme, share-target URL cleanup, and the post prefetch, so the
     // API answer is (usually) already here when the app starts.
     (function () {
@@ -126,8 +147,45 @@
       addEventListener("error", function (e) { crashed((e.error && (e.error.name + " " + e.error.message)) || e.message); });
       addEventListener("unhandledrejection", function (e) { var r = e.reason; crashed(r && (r.name + " " + r.message)); });
     })();
-    if ("serviceWorker" in navigator && location.protocol === "https:") addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
+    // Service worker (only in a built site: build-site.mjs sets __xpsBuild; https, or localhost for tests).
+    // When an update takes over a page that runs an older build, reload it once: right away while the
+    // app is still starting, otherwise via a small "Refresh" toast so nobody loses work mid-edit.
+    (function () {
+      var sw = navigator.serviceWorker;
+      if (!sw || !window.__xpsBuild || window.__xpsFresh || !(location.protocol === "https:" || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) return;
+      var hadController = !!sw.controller, t0 = Date.now();
+      sw.addEventListener("controllerchange", function () {
+        if (!hadController) { hadController = true; return; } // first install, not an update
+        var ctl = sw.controller; if (!ctl) return;
+        var ch = new MessageChannel();
+        ch.port1.onmessage = function (e) { if (e.data && e.data !== window.__xpsBuild) outdated(); };
+        try { ctl.postMessage("xps:version", [ch.port2]); } catch (e) {}
+      });
+      function outdated() {
+        var k = "xps:swreload", last = 0;
+        try { last = +sessionStorage.getItem(k) || 0; } catch (e) {}
+        var starting = !(window.__xps && window.__xps.appReadyMs) || Date.now() - t0 < 5000;
+        if (starting && Date.now() - last > 30000) {
+          try { sessionStorage.setItem(k, String(Date.now())); } catch (e) {}
+          location.reload();
+          return;
+        }
+        if (document.getElementById("xps-update")) return;
+        var d = document.createElement("div");
+        d.id = "xps-update"; d.setAttribute("role", "status");
+        d.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));z-index:30;display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;border-radius:24px;background:var(--fg);color:var(--bg);font:500 14px system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);white-space:nowrap";
+        d.appendChild(document.createTextNode("Updated version available"));
+        var b = document.createElement("button");
+        b.textContent = "Refresh";
+        b.style.cssText = "border:0;border-radius:16px;padding:6px 14px;background:var(--brand);color:var(--on-brand);font:600 14px system-ui,sans-serif;cursor:pointer";
+        b.onclick = function () { location.reload(); };
+        d.appendChild(b);
+        document.body.appendChild(d);
+      }
+      addEventListener("load", function () { sw.register("sw.js").catch(function () {}); });
+    })();
   </script>
+  <!-- ?v= is stamped with the build id by build-site.mjs, so no HTTP cache can serve an older build's loader. -->
   <script src="bridge.js"></script>
   <!-- composeApp.js is the compatibility loader (`composeCompatibilityBrowserDistribution`): Wasm GC build, or the Kotlin/JS fallback. -->
   <script src="composeApp.js"></script>

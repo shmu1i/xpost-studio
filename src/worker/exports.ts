@@ -4,6 +4,7 @@ import type { ExportListResponse, ExportRecord, ExportRequest, ExportResponse, E
  * Export fingerprint log (D1 table `exports`, see migrations/).
  * POST /api/exports records who exported what and returns a stamp the client embeds in the image.
  * GET /api/admin/exports and /api/admin/stats read it back (bearer ADMIN_TOKEN).
+ * Test exports (is_test = 1) are left out of both unless `includeTests=1`: see isTestExport.
  */
 
 const RATE_WINDOW_MS = 60_000;
@@ -125,8 +126,10 @@ export async function handleCreateExport(request: Request, env: Env, cors: JsonH
 
   const now = Date.now();
   const ip = request.headers.get("CF-Connecting-IP") ?? null;
-  // Rate limit per IP, counted from the log itself (indexed on ip, created_at).
-  if (ip) {
+  const { isTest, trusted } = await isTestExport(request, env);
+  // Rate limit per IP, counted from the log itself (indexed on ip, created_at). Only test runs that
+  // prove themselves with the admin token are exempt; a headless browser alone is not.
+  if (ip && !trusted) {
     const row = await env.DB.prepare(
       "SELECT SUM(CASE WHEN created_at > ?2 THEN 1 ELSE 0 END) AS minute, COUNT(*) AS day FROM exports WHERE ip = ?1 AND created_at > ?3",
     )
@@ -144,8 +147,8 @@ export async function handleCreateExport(request: Request, env: Env, cors: JsonH
   const e = v.value;
   await env.DB.prepare(
     `INSERT INTO exports (id, stamp, created_at, ip, country, region, city, asn, as_org, user_agent, referer, origin,
-       post_id, format, scale, width, height, theme, client_lang, client_tz, viewport_w, viewport_h)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)`,
+       post_id, format, scale, width, height, theme, client_lang, client_tz, viewport_w, viewport_h, is_test)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)`,
   )
     .bind(
       exportId,
@@ -170,10 +173,23 @@ export async function handleCreateExport(request: Request, env: Env, cors: JsonH
       e.client?.tz ?? null,
       e.client?.viewport?.width ?? null,
       e.client?.viewport?.height ?? null,
+      isTest ? 1 : 0,
     )
     .run();
   const out: ExportResponse = { ok: true, exportId, stamp };
   return json(out, 201, cors);
+}
+
+/**
+ * Test exports still get a real id and stamp (watermark tests decode them), but don't count in the
+ * admin stats. A request is a test when its User-Agent is a headless Chrome (Playwright/Puppeteer),
+ * or when it sends `X-XPS-Test: 1` together with the admin bearer token, so a headed test browser
+ * can opt in but nobody else can hide their exports. `trusted` = the opt-in carried a valid token.
+ */
+async function isTestExport(request: Request, env: Env): Promise<{ isTest: boolean; trusted: boolean }> {
+  const trusted = request.headers.get("X-XPS-Test")?.trim() === "1" && (await authorized(request, env));
+  const headless = /HeadlessChrome/.test(request.headers.get("User-Agent") ?? "");
+  return { isTest: trusted || headless, trusted };
 }
 
 /* -------------------------------------------------------------- admin */
@@ -213,6 +229,7 @@ interface ExportRow {
   client_tz: string | null;
   viewport_w: number | null;
   viewport_h: number | null;
+  is_test: number;
 }
 
 const toRecord = (r: ExportRow): ExportRecord => ({
@@ -238,6 +255,7 @@ const toRecord = (r: ExportRow): ExportRecord => ({
   clientTz: r.client_tz,
   viewportWidth: r.viewport_w,
   viewportHeight: r.viewport_h,
+  isTest: r.is_test === 1,
 });
 
 const encodeCursor = (createdAt: number, id: string) => btoa(`${createdAt}:${id}`).replace(/=+$/, "");
@@ -255,6 +273,7 @@ export async function handleAdmin(request: Request, env: Env, pathname: string, 
   if (!env.ADMIN_TOKEN) return fail("Admin API is not configured", 503, cors);
   if (!(await authorized(request, env))) return fail("Unauthorized", 401, { ...cors, "WWW-Authenticate": 'Bearer realm="xpost-studio-admin"' });
   const url = new URL(request.url);
+  const includeTests = url.searchParams.get("includeTests") === "1";
 
   if (pathname === "/api/admin/exports") {
     const limit = Math.min(200, Math.max(1, Math.floor(Number(url.searchParams.get("limit") ?? 50)) || 50));
@@ -274,6 +293,8 @@ export async function handleAdmin(request: Request, env: Env, pathname: string, 
       where.push("id = ?");
       binds.push(exportId);
     }
+    // A lookup of one stamp / export id always finds it (test images must verify too).
+    if (!includeTests && !exportId) where.push("is_test = 0");
     for (const [param, col] of [
       ["postId", "post_id"],
       ["ip", "ip"],
@@ -304,24 +325,26 @@ export async function handleAdmin(request: Request, env: Env, pathname: string, 
     const days = Math.min(366, Math.max(1, Math.floor(Number(url.searchParams.get("days") ?? 30)) || 30));
     const since = Date.now() - days * 86_400_000;
     const top = Math.min(100, Math.max(1, Math.floor(Number(url.searchParams.get("top") ?? 20)) || 20));
+    const real = includeTests ? "" : " AND is_test = 0"; // a constant, never user input
     const [total, inRange, perDay, posts, countries, formats] = await env.DB.batch([
-      env.DB.prepare("SELECT COUNT(*) AS n FROM exports"),
-      env.DB.prepare("SELECT COUNT(*) AS n FROM exports WHERE created_at >= ?").bind(since),
+      env.DB.prepare(`SELECT COUNT(*) AS n FROM exports WHERE 1 = 1${real}`),
+      env.DB.prepare(`SELECT COUNT(*) AS n FROM exports WHERE created_at >= ?${real}`).bind(since),
       env.DB.prepare(
-        "SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, COUNT(*) AS count FROM exports WHERE created_at >= ? GROUP BY day ORDER BY day DESC",
+        `SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, COUNT(*) AS count FROM exports WHERE created_at >= ?${real} GROUP BY day ORDER BY day DESC`,
       ).bind(since),
       env.DB.prepare(
-        "SELECT post_id AS postId, COUNT(*) AS count FROM exports WHERE created_at >= ? AND post_id IS NOT NULL GROUP BY post_id ORDER BY count DESC, post_id LIMIT ?",
+        `SELECT post_id AS postId, COUNT(*) AS count FROM exports WHERE created_at >= ? AND post_id IS NOT NULL${real} GROUP BY post_id ORDER BY count DESC, post_id LIMIT ?`,
       ).bind(since, top),
       env.DB.prepare(
-        "SELECT COALESCE(country, 'unknown') AS country, COUNT(*) AS count FROM exports WHERE created_at >= ? GROUP BY country ORDER BY count DESC LIMIT ?",
+        `SELECT COALESCE(country, 'unknown') AS country, COUNT(*) AS count FROM exports WHERE created_at >= ?${real} GROUP BY country ORDER BY count DESC LIMIT ?`,
       ).bind(since, top),
-      env.DB.prepare("SELECT format, COUNT(*) AS count FROM exports WHERE created_at >= ? GROUP BY format ORDER BY count DESC").bind(since),
+      env.DB.prepare(`SELECT format, COUNT(*) AS count FROM exports WHERE created_at >= ?${real} GROUP BY format ORDER BY count DESC`).bind(since),
     ]);
     const n = (r: D1Result) => Number((r.results[0] as { n?: number } | undefined)?.n ?? 0);
     const out: ExportStatsResponse = {
       ok: true,
       days,
+      includeTests,
       total: n(total),
       totalInRange: n(inRange),
       perDay: perDay.results as ExportStatsResponse["perDay"],

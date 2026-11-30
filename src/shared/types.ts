@@ -333,6 +333,8 @@ export interface ExportRecord {
   clientTz: string | null;
   viewportWidth: number | null;
   viewportHeight: number | null;
+  /** Made by an automated test (headless browser, or X-XPS-Test with the admin token). */
+  isTest: boolean;
 }
 
 export interface ExportListResponse {
@@ -345,6 +347,8 @@ export interface ExportListResponse {
 export interface ExportStatsResponse {
   ok: true;
   days: number;
+  /** Whether test exports are counted (`includeTests=1`); they are left out by default. */
+  includeTests: boolean;
   total: number;
   totalInRange: number;
   perDay: { day: string; count: number }[];

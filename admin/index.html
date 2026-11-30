@@ -43,6 +43,12 @@
         <button role="tab" data-tab="exports" aria-selected="false">Exports</button>
         <button role="tab" data-tab="verify" aria-selected="false">Verify image</button>
       </nav>
+      <div class="row end">
+        <label class="inline toggle" title="Exports made by automated tests (headless browsers, or marked with the admin token)">
+          <input id="include-tests" type="checkbox">
+          <span class="muted small">Include test exports</span>
+        </label>
+      </div>
 
       <section id="tab-stats" class="tab" role="tabpanel">
         <div class="row between">
