@@ -1,11 +1,14 @@
 // End-to-end checks for the Compose app at a 390x844 touch viewport.
 // Usage: BASE_URL=http://localhost:8090 node scripts/app-e2e.mjs [group,...]
-// Groups: posts quotes controls ui export split taps share contrast forcedark frames edit draft draw uidark qa. Output: test-output/e2e (screenshots, exports, results.json).
+// Groups: posts quotes controls ui export split taps share (share target + Share button) contrast forcedark frames edit draft draw uidark qa. Output: test-output/e2e (screenshots, exports, results.json).
 import { chromium } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cmd, exportOnce, findChrome, openApp, waitPost, waitXps, xps } from "./app-test.mjs";
+import { PHONE, cmd, exportOnce, findChrome, openApp, waitPost, waitXps, xps } from "./app-test.mjs";
+
+const BASE = (process.env.BASE_URL ?? "http://localhost:8090").replace(/\/$/, "");
+const READY_BUTTON_Y = 690; // "Ready — tap to share" in the ready sheet at 390x844
 
 const OUT = process.env.OUT ?? join(process.cwd(), "test-output", "e2e");
 process.env.OUT = OUT;
@@ -240,6 +243,164 @@ try {
     check("share", "share target opens the post", /\/\?id=20$/.test(url), url);
     await shot(p2, "share-target");
     await ctx.close();
+
+    // The Share button. A context with stubs set before the app loads, and a counter on the export log.
+    const host = new URL(BASE).host;
+    const caption = `Post by @jack · clipped with ${host}\nhttps://x.com/jack/status/20\nhttps://${host}`;
+    const SHARE_AT = [227, 804]; // Customize | Copy | Share | Save at 390 px (Save stays at the right, see "taps")
+    async function shareContext(init, opts = {}) {
+      const c = await browser.newContext({ ...PHONE, permissions: ["clipboard-read", "clipboard-write"], acceptDownloads: true, ...opts });
+      await c.addInitScript(init);
+      const p = await c.newPage();
+      p.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+      const posts = [];
+      await p.route("**/api/exports", (r) => { if (r.request().method() === "POST") posts.push(Date.now()); return r.continue(); });
+      await p.goto(BASE + "/?id=20");
+      await waitPost(p, "20");
+      return { c, p, posts };
+    }
+    const waitPrepared = (p) => p.waitForFunction(() => window.__xps && window.__xps.prerender === "ready", null, { timeout: 90_000 });
+
+    // 1. Native share sheet (Android, iOS, Windows, macOS, ChromeOS): navigator.share with the file + caption.
+    {
+      const { c, p, posts } = await shareContext(() => {
+        window.__shares = [];
+        Navigator.prototype.canShare = function (d) { return !!(d && (d.files || d.text || d.url)); };
+        Navigator.prototype.share = function (d) {
+          window.__shares.push({ at: performance.now(), title: d.title, text: d.text, url: d.url, files: (d.files || []).map((f) => ({ name: f.name, type: f.type, size: f.size })) });
+          return Promise.resolve();
+        };
+      });
+      await waitPrepared(p);
+      await p.waitForTimeout(1500);
+      check("share", "background pre-render logs no export", posts.length === 0, { posts: posts.length, prerenderMs: await xps(p, "prerenderMs") });
+      await p.screenshot({ path: join(OUT, "share-row-light.png"), clip: { x: 0, y: 700, width: 390, height: 144 } });
+      await shot(p, "share-editor-light");
+      await cmd(p, "prefs:" + JSON.stringify({ appTheme: "dark" }));
+      await p.waitForTimeout(600);
+      await p.screenshot({ path: join(OUT, "share-row-dark.png"), clip: { x: 0, y: 700, width: 390, height: 144 } });
+      await shot(p, "share-editor-dark");
+      await cmd(p, "prefs:" + JSON.stringify({}));
+      await waitPrepared(p);
+      await p.waitForTimeout(800);
+      await p.evaluate(() => navigator.clipboard.writeText("-"));
+      const t0 = await p.evaluate(() => performance.now());
+      await p.touchscreen.tap(...SHARE_AT);
+      await p.waitForFunction(() => window.__shares.length > 0, null, { timeout: 30_000 });
+      const e1 = await env(p);
+      const s = (await p.evaluate(() => window.__shares))[0];
+      const tapToSheet = Math.round(s.at - t0);
+      const ex = JSON.parse(await xps(p, "export"));
+      const f = s.files[0] ?? {};
+      check("share", "Share opens the native sheet with one PNG of the export", s.files.length === 1 && f.type === "image/png" && /^jack-20\.png$/.test(f.name) && f.size === ex.bytes && f.size > 10_000,
+        { file: f, exportBytes: ex.bytes, tapToSheetMs: tapToSheet, prepared: ex.timings.prepared, total: ex.timings.total });
+      check("share", "caption: handle, runtime host, post link, site link (+ title)", s.text === caption && s.title === "Post by @jack", { text: s.text, title: s.title });
+      check("share", "the pre-render made the share instant (no render after the tap)", ex.timings.prepared === 1 && tapToSheet < 4500, { tapToSheet, timings: ex.timings });
+      const clip = await p.evaluate(() => navigator.clipboard.readText());
+      check("share", "caption is also on the clipboard + toast says so", clip === caption && /Caption copied — paste it if the app doesn't add it/.test(e1.snackbar ?? ""), { clip, snackbar: e1.snackbar });
+      check("share", "one share = exactly one export log row", posts.length === 1, posts.length);
+      // A custom caption (Customize -> Export) and a second share: one more row, no more.
+      await cmd(p, "prefs:" + JSON.stringify({ caption: "Look at this, via {domain}! {url}" }));
+      await p.waitForTimeout(3000); // the toast (over the bottom row) is gone
+      await p.touchscreen.tap(...SHARE_AT);
+      await p.waitForFunction(() => window.__shares.length > 1, null, { timeout: 30_000 });
+      const s2 = (await p.evaluate(() => window.__shares))[1];
+      check("share", "custom caption template is used", s2.text === `Look at this, via ${host}! https://x.com/jack/status/20`, s2.text);
+      check("share", "second share = second row (one per action)", posts.length === 2, posts.length);
+      // Cancelling the share sheet is silent.
+      await p.evaluate(() => { Navigator.prototype.share = () => Promise.reject(new DOMException("Share canceled", "AbortError")); });
+      await cmd(p, "prefs:" + JSON.stringify({}));
+      await p.waitForTimeout(3000); // the previous toast is gone
+      await p.evaluate(() => { window.__xps.shareResult = undefined; });
+      await p.touchscreen.tap(...SHARE_AT);
+      await p.waitForFunction(() => window.__xps.shareResult !== undefined, null, { timeout: 30_000 });
+      const e3 = await env(p);
+      check("share", "cancelled share: no toast", (await xps(p, "shareResult")) === "cancel" && !e3.snackbar, { result: await xps(p, "shareResult"), snackbar: e3.snackbar });
+      // Slow export (finishing takes 5 s, e.g. a big picture on a slow phone): the share call waits for a fresh tap in the "ready" sheet.
+      await p.evaluate(() => { Navigator.prototype.share = function (d) { window.__shares.push({ text: d.text, files: (d.files || []).map((f) => ({ name: f.name, type: f.type, size: f.size })) }); return Promise.resolve(); }; });
+      await p.evaluate(() => { const orig = window.XPS.encFinalize; window.XPS.encFinalize = function () { const a = arguments; setTimeout(() => orig.apply(window.XPS, a), 5000); }; });
+      const before = await p.evaluate(() => window.__shares.length);
+      await p.waitForTimeout(3000);
+      await p.touchscreen.tap(...SHARE_AT);
+      await p.waitForFunction(() => { window.__xpsCmd = "env"; return window.__xps.env && JSON.parse(window.__xps.env).sheet === "Ready"; }, null, { timeout: 60_000, polling: 300 }).catch(() => {});
+      await p.waitForTimeout(700);
+      await shot(p, "share-ready-sheet");
+      const notYet = await p.evaluate(() => window.__shares.length);
+      await p.touchscreen.tap(195, READY_BUTTON_Y);
+      await p.waitForFunction((n) => window.__shares.length > n, before, { timeout: 15_000 }).catch(() => {});
+      const after = await p.evaluate(() => window.__shares.length);
+      const e4 = await env(p);
+      check("share", "slow export: 'Ready — tap to share' sheet, the share happens on that tap", notYet === before && after === before + 1 && e4.readyFor === "Share", { before, notYet, after, sheet: e4.sheet });
+      check("share", "slow share still logs exactly one row", posts.length === 4, posts.length);
+      await c.close();
+    }
+
+    // 2. No Web Share (desktop Firefox, Linux): our own sheet of share links + copy / download.
+    {
+      const { c, p, posts } = await shareContext(() => {
+        delete Navigator.prototype.share; delete Navigator.prototype.canShare;
+        window.__opened = [];
+        window.open = function (u, t, f) { window.__opened.push([u, t, f]); return null; };
+      });
+      await waitPrepared(p);
+      await p.touchscreen.tap(...SHARE_AT);
+      await p.waitForFunction(() => window.__xps && window.__xps.shareTargets, null, { timeout: 15_000 });
+      await p.waitForTimeout(700);
+      await shot(p, "share-fallback-sheet");
+      await cmd(p, "prefs:" + JSON.stringify({ appTheme: "dark" }));
+      await p.waitForTimeout(600);
+      await shot(p, "share-fallback-sheet-dark");
+      await cmd(p, "prefs:" + JSON.stringify({}));
+      const t = JSON.parse(await xps(p, "shareTargets"));
+      const post = "https://x.com/jack/status/20";
+      const q = (u, k) => new URL(u).searchParams.get(k);
+      const mail = (k) => { const m = new RegExp(`[?&]${k}=([^&]*)`).exec(t.Email); return m ? decodeURIComponent(m[1]) : null; };
+      const noRaw = Object.values(t).every((u) => !/[\s·]/.test(u) && !/\+/.test(u.split("?")[1] ?? ""));
+      const rows = {
+        x: t.X.startsWith("https://x.com/intent/post?") && q(t.X, "text") === caption,
+        whatsapp: t.WhatsApp.startsWith("https://wa.me/?") && q(t.WhatsApp, "text") === caption,
+        telegram: t.Telegram.startsWith("https://t.me/share/url?") && q(t.Telegram, "url") === post && q(t.Telegram, "text") === caption.replace(`\n${post}`, ""),
+        facebook: t.Facebook.startsWith("https://www.facebook.com/sharer/sharer.php?") && q(t.Facebook, "u") === post,
+        linkedin: t.LinkedIn.startsWith("https://www.linkedin.com/sharing/share-offsite/?") && q(t.LinkedIn, "url") === post,
+        reddit: t.Reddit.startsWith("https://www.reddit.com/submit?") && q(t.Reddit, "url") === post && q(t.Reddit, "title") === "Post by @jack",
+        email: t.Email.startsWith("mailto:?") && mail("subject") === "Post by @jack" && mail("body") === caption,
+      };
+      check("share", "fallback sheet: every share link is encoded correctly", Object.values(rows).every(Boolean) && noRaw && Object.keys(t).length === 7, { rows, noRaw, targets: t });
+      await cmd(p, "shareTarget:WhatsApp");
+      const opened = await p.evaluate(() => window.__opened);
+      check("share", "a target opens in a new tab with noopener", opened.length === 1 && opened[0][0] === t.WhatsApp && opened[0][1] === "_blank" && opened[0][2] === "noopener", opened);
+      check("share", "opening the sheet / a link logs no export", posts.length === 0, posts.length);
+      await c.close();
+    }
+
+    // 3. Web Share without files (e.g. Firefox on Android): caption + link are shared, the picture is copied.
+    {
+      const { c, p, posts } = await shareContext(() => {
+        window.__shares = [];
+        Navigator.prototype.canShare = function (d) { return !(d && d.files); };
+        Navigator.prototype.share = function (d) { window.__shares.push({ title: d.title, text: d.text, url: d.url, files: d.files }); return Promise.resolve(); };
+      });
+      await waitPrepared(p);
+      await p.touchscreen.tap(...SHARE_AT);
+      await p.waitForFunction(() => window.__shares.length > 0 && window.__xps.exportState === "done", null, { timeout: 30_000 });
+      await p.waitForTimeout(600);
+      const s = (await p.evaluate(() => window.__shares))[0];
+      const types = await p.evaluate(async () => { try { const items = await navigator.clipboard.read(); return items.flatMap((i) => i.types); } catch (e) { return ["error: " + e.message]; } });
+      check("share", "text-only share: caption + post link, and the picture goes to the clipboard", !s.files && s.url === "https://x.com/jack/status/20" && s.text === caption.replace("\nhttps://x.com/jack/status/20", "") && types.includes("image/png") && posts.length === 1,
+        { share: s, clipboard: types, posts: posts.length });
+      await c.close();
+    }
+
+    // 4. The row at the narrowest common phone width.
+    {
+      const c = await browser.newContext({ ...PHONE, viewport: { width: 360, height: 780 } });
+      const p = await c.newPage();
+      await p.goto(BASE + "/?id=20");
+      await waitPost(p, "20");
+      await p.screenshot({ path: join(OUT, "share-row-360.png"), clip: { x: 0, y: 636, width: 360, height: 144 } });
+      await c.close();
+      check("share", "screenshots of the bottom row (390 light/dark, 360) and the fallback sheet", true);
+    }
   }
 
   if (want("uidark")) {
