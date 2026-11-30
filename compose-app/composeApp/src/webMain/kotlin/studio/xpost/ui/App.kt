@@ -92,6 +92,8 @@ fun App() {
         }
     }
     LaunchedEffect(Unit) { automation(app) }
+    // Background pre-render of the current picture (Share / Save / Copy start from it).
+    LaunchedEffect(Unit) { app.export.keepPrepared() }
 
     LaunchedEffect(app.prefs.font, app.prefs.window) { app.ensureFonts() }
     // A small, one-time joke for Windows visitors when the Edge-style frame shows up.
@@ -152,6 +154,8 @@ private suspend fun automation(app: AppState) {
                         report("exportState", "running")
                         app.export.run(Purpose.Download, forceSplit = split, formatOverride = fmt, scaleOverride = parts[2].toFloat())
                     }
+                    "share" -> app.export.shareTap(nowMs())
+                    "shareTarget" -> openShareTarget(app.export.shareTargets().first { it.first == parts[1] }.second)
                     "variation" -> app.variation = parts[1].toInt()
                     "theme" -> app.updatePrefs { it.copy(theme = parts[1].takeIf { t -> t != "auto" }) }
                     "prefs" -> app.updatePrefs { studio.xpost.data.json.decodeFromString(studio.xpost.data.Prefs.serializer(), cmd.substringAfter(':')) }
@@ -166,7 +170,7 @@ private suspend fun automation(app: AppState) {
                     "drawTool" -> drawCommand(cmd.substringAfter(':'))
                     "fonts" -> app.ensureFonts()
                     "contrast" -> report("contrast", lastScheme?.let(::contrastAudit) ?: "null")
-                    "env" -> report("env", "{\"os\":\"${app.os}\",\"window\":\"${app.doc()?.let { app.env(it).layout.window.id }}\",\"accent\":${app.accent?.let { "\"" + it.hex() + "\"" } ?: "null"},\"dark\":${app.dark},\"snackbar\":${app.snackbar?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"text\":${studio.xpost.export.jsonStr(app.doc()?.post?.text?.take(80) ?: "")},\"name\":${studio.xpost.export.jsonStr(app.doc()?.post?.author?.name ?: "")},\"likes\":${app.doc()?.post?.metrics?.likes},\"anns\":${app.annotations.size},\"font\":\"${app.prefs.font}\",\"cardFont\":${app.cardFamily != null},\"mono\":${app.monoFamily != null},\"error\":${app.session.error?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"inputError\":${app.inputError?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"media\":${app.session.post?.media?.size},\"sensitive\":${app.session.post?.sensitive},\"repostedBy\":${app.session.post?.repostedBy?.let { studio.xpost.export.jsonStr(it.name) } ?: "null"},\"latest\":${app.session.response?.latestVersionId?.let { "\"" + it + "\"" } ?: "null"},\"current\":${app.session.currentId?.let { "\"" + it + "\"" } ?: "null"}}")
+                    "env" -> report("env", "{\"os\":\"${app.os}\",\"sheet\":\"${app.sheet}\",\"readyFor\":\"${app.export.readyFor}\",\"window\":\"${app.doc()?.let { app.env(it).layout.window.id }}\",\"accent\":${app.accent?.let { "\"" + it.hex() + "\"" } ?: "null"},\"dark\":${app.dark},\"snackbar\":${app.snackbar?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"text\":${studio.xpost.export.jsonStr(app.doc()?.post?.text?.take(80) ?: "")},\"name\":${studio.xpost.export.jsonStr(app.doc()?.post?.author?.name ?: "")},\"likes\":${app.doc()?.post?.metrics?.likes},\"anns\":${app.annotations.size},\"font\":\"${app.prefs.font}\",\"cardFont\":${app.cardFamily != null},\"mono\":${app.monoFamily != null},\"error\":${app.session.error?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"inputError\":${app.inputError?.let { studio.xpost.export.jsonStr(it) } ?: "null"},\"media\":${app.session.post?.media?.size},\"sensitive\":${app.session.post?.sensitive},\"repostedBy\":${app.session.post?.repostedBy?.let { studio.xpost.export.jsonStr(it.name) } ?: "null"},\"latest\":${app.session.response?.latestVersionId?.let { "\"" + it + "\"" } ?: "null"},\"current\":${app.session.currentId?.let { "\"" + it + "\"" } ?: "null"}}")
                     "home" -> app.goHome()
                     "quotes" -> app.session.loadAllQuotes()
                     "show" -> app.updatePrefs { it.copy(show = studio.xpost.data.json.decodeFromString(studio.xpost.style.Show.serializer(), cmd.substringAfter(':'))) }

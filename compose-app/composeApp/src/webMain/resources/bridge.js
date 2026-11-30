@@ -102,6 +102,7 @@
       if (!j) return;
       if (m.ev === "ready") { j.watermark = m.watermark; j.onReady && j.onReady(m.watermark); }
       else if (m.ev === "ack") { j.inflight--; if (j.waiter && j.inflight < 2) { var w = j.waiter; j.waiter = null; w(); } }
+      else if (m.ev === "held") { delete jobs[m.id]; j.onDone(0, false, ""); }
       else if (m.ev === "done") { delete jobs[m.id]; j.onDone(XPS.keep(m.blob, j.name), m.watermarked, m.wmError || ""); }
       else if (m.ev === "error") { delete jobs[m.id]; (j.onError || function () {})(m.message); if (j.waiter) j.waiter(); }
     };
@@ -150,6 +151,23 @@
   };
 
   XPS.encEnd = function (id) { getWorker().postMessage({ cmd: "end", id: id }); };
+
+  /** Starts a held render (raw pixels kept in the worker, see encoder-worker.js). Strips/end as for encBegin; onDone fires once all strips are in. */
+  XPS.encHold = function (width, height, onReady, onDone, onError) {
+    var id = nextJob++;
+    jobs[id] = { inflight: 0, name: "", onReady: onReady, onDone: onDone, onError: onError, waiter: null };
+    getWorker().postMessage({ cmd: "hold", id: id, width: width, height: height });
+    return id;
+  };
+  /** Watermarks + encodes held render [src] with spec (as for encBegin); onDone(blobHandle, watermarked, wmError). */
+  XPS.encFinalize = function (src, specJson, name, onDone, onError) {
+    var spec = JSON.parse(specJson), id = nextJob++;
+    jobs[id] = { inflight: 0, name: name, onDone: onDone, onError: onError, waiter: null };
+    spec.cmd = "finalize"; spec.id = id; spec.src = src;
+    getWorker().postMessage(spec);
+    return id;
+  };
+  XPS.encDrop = function (id) { delete jobs[id]; if (worker) worker.postMessage({ cmd: "drop", id: id }); };
   XPS.hasSkiaMemory = function () { return !!XPS.skiaMemory; };
 
   // --- blobs ------------------------------------------------------------------------------
@@ -178,9 +196,33 @@
     var hs = handlesCsv.split(",").map(Number).filter(function (h) { return blobs[h]; });
     var data = { files: files(hs) };
     if (!navigator.share || !navigator.canShare || !navigator.canShare(data)) { cb("unsupported"); return; }
-    navigator.share(data).then(function () { cb("ok"); }, function (e) {
-      cb(e && e.name === "AbortError" ? "cancel" : e && e.name === "NotAllowedError" ? "denied" : "error:" + (e && e.message || e));
-    });
+    navigator.share(data).then(function () { cb("ok"); }, function (e) { cb(shareError(e)); });
+  };
+
+  function shareError(e) { return e && e.name === "AbortError" ? "cancel" : e && e.name === "NotAllowedError" ? "denied" : "error:" + (e && e.message || e); }
+  /**
+   * Shares the image(s) with a caption. Some targets drop `text` when files are attached, so the
+   * caption also goes to the clipboard, in the same task as the share call (both need the tap).
+   * cb("ok" | "ok-copied" | "cancel" | "denied" | "unsupported" | "error:<msg>")
+   */
+  XPS.shareFiles = function (handlesCsv, title, text, cb) {
+    var hs = handlesCsv.split(",").map(Number).filter(function (h) { return blobs[h]; });
+    var fs = files(hs);
+    if (!fs.length || !navigator.share || !navigator.canShare || !navigator.canShare({ files: fs })) { cb("unsupported"); return; }
+    var copied;
+    try { copied = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(function () { return true; }, function () { return false; }) : Promise.resolve(false); }
+    catch (e) { copied = Promise.resolve(false); }
+    var shared;
+    try { shared = navigator.share({ files: fs, title: title, text: text }); } catch (e) { shared = Promise.reject(e); }
+    shared.then(function () { copied.then(function (c) { cb(c ? "ok-copied" : "ok"); }); }, function (e) { cb(shareError(e)); });
+  };
+  XPS.hasShare = function () { return typeof navigator.share === "function"; };
+  /** Text-only share (browsers that can't share files). cb as above. */
+  XPS.shareText = function (title, text, url, cb) {
+    if (typeof navigator.share !== "function") { cb("unsupported"); return; }
+    var d = { title: title, text: text };
+    if (url) d.url = url;
+    try { navigator.share(d).then(function () { cb("ok"); }, function (e) { cb(shareError(e)); }); } catch (e) { cb(shareError(e)); }
   };
 
   // Copy: ClipboardItem accepts a promise, so the write can start inside the tap and finish later.

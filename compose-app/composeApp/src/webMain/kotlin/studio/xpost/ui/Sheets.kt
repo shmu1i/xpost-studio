@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
+import studio.xpost.data.DEFAULT_CAPTION
 import studio.xpost.data.argb
 import studio.xpost.export.Format
 import studio.xpost.export.Purpose
@@ -91,6 +92,7 @@ fun Sheets(app: AppState) {
             SheetKind.WhatToShow -> WhatToShowSheet(app)
             SheetKind.Ready -> ReadySheet(app)
             SheetKind.About -> AboutSheet(app)
+            SheetKind.ShareTargets -> ShareTargetsSheet(app)
             SheetKind.None -> {}
         }
     }
@@ -364,6 +366,14 @@ private fun ExportTab(app: AppState, doc: RenderDoc) {
     Spacer(Modifier.height(12.dp))
     ToggleRow("Split into pages (numbered pictures, never cutting a line)", app.prefs.split == true) { v -> app.updatePrefs { it.copy(split = v) } }
     Spacer(Modifier.height(12.dp))
+    Field(app, "Share caption", app.prefs.caption ?: DEFAULT_CAPTION, "Text sent along with the picture", "textarea", 128.dp) { v ->
+        app.updatePrefs { it.copy(caption = v.takeIf { t -> t != DEFAULT_CAPTION }) }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("{handle}, {url} and {domain} are filled in.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        TextButton(onClick = { vibrate(6); app.updatePrefs { it.copy(caption = null) } }, enabled = app.prefs.caption != null) { Text("Reset") }
+    }
+    Spacer(Modifier.height(12.dp))
     val scope = rememberCoroutineScope()
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(onClick = { scope.launch { ex.run(Purpose.Download) } }, enabled = !ex.busy, shapes = ButtonDefaults.shapes()) {
@@ -390,7 +400,12 @@ private fun ReadySheet(app: AppState) {
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(16.dp))
-        Button(
+        // A fresh tap: the share call gets a new user activation (the one from the first tap may have expired).
+        if (app.export.readyFor == Purpose.Share) Button(
+            onClick = { vibrate(12); scope.launch { app.export.shareDone(app.export.shareWithCaption(r), fromReady = true) } },
+            modifier = Modifier.fillMaxWidth().height(56.dp).semantics { contentDescription = "Ready — tap to share" }, shapes = ButtonDefaults.shapes(),
+        ) { Icon(AppIcons.ShareRound, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Ready — tap to share", style = MaterialTheme.typography.titleMedium) }
+        else Button(
             onClick = { vibrate(12); scope.launch { val res = app.export.share(r); if (res == "ok") { app.sheet = SheetKind.None; app.snackbar = "Saved" } else if (res == "unsupported") app.export.download(r) } },
             modifier = Modifier.fillMaxWidth().height(56.dp), shapes = ButtonDefaults.shapes(),
         ) { Icon(AppIcons.Share, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Save or share", style = MaterialTheme.typography.titleMedium) }
@@ -404,6 +419,58 @@ private fun ReadySheet(app: AppState) {
         }
     }
 }
+
+// ------------------------------------------------------------------------- share targets
+
+/** Share links for browsers without a share menu for files (desktop Firefox, Linux…). */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ShareTargetsSheet(app: AppState) {
+    val ex = app.export
+    val cs = MaterialTheme.colorScheme
+    val targets = remember(app.prefs.caption, app.session.post, app.edits) { ex.shareTargets() }
+    androidx.compose.runtime.LaunchedEffect(targets) {
+        studio.xpost.platform.report("shareTargets", targets.joinToString(",", "{", "}") { (n, u) -> "${studio.xpost.export.jsonStr(n)}:${studio.xpost.export.jsonStr(u)}" })
+    }
+    SheetColumn("Share") {
+        Text("No share menu in this browser, so we made one by hand.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(14.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((name, url) in targets) FilledTonalButton(
+                onClick = { vibrate(6); openShareTarget(url) }, shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.semantics { contentDescription = "Share to $name" },
+            ) {
+                if (name == "Email") { Icon(AppIcons.Mail, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
+                Text(name)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("The picture isn't attached for you: copy or download it, then add it to your post.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = {
+                    vibrate(10)
+                    if (!ex.busy) {
+                        ex.startCopy { res -> if (res.startsWith("error") || res == "unsupported") app.snackbar = "Couldn't copy here — use Download instead" }
+                        app.scope.launch { ex.run(Purpose.Copy) }
+                    }
+                },
+                enabled = !ex.busy, shapes = ButtonDefaults.shapes(),
+            ) { Icon(AppIcons.Copy, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Copy image") }
+            OutlinedButton(onClick = { vibrate(8); if (!ex.busy) app.scope.launch { ex.run(Purpose.Download) } }, enabled = !ex.busy, shapes = ButtonDefaults.shapes()) {
+                Icon(AppIcons.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Download")
+            }
+        }
+        if (ex.busy) {
+            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.LinearWavyProgressIndicator(progress = { ex.progress }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Opens a share URL in a new tab without giving it a handle on this page; mail links go to the mail app. */
+fun openShareTarget(url: String) = if (url.startsWith("mailto:")) studio.xpost.platform.openMailto(url) else studio.xpost.platform.openUrl(url)
 
 // ---------------------------------------------------------------------------------- about
 

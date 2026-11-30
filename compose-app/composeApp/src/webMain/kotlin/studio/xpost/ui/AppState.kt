@@ -41,7 +41,7 @@ import studio.xpost.fonts.FontLoader
 import studio.xpost.style.WindowKind
 import studio.xpost.style.toLch
 
-enum class SheetKind { None, Customize, WhatToShow, Ready, About }
+enum class SheetKind { None, Customize, WhatToShow, Ready, About, ShareTargets }
 
 /** Customize tabs, in order. */
 enum class Tab(val label: String) { Look("Look"), Background("Background"), Card("Card"), Frame("Frame"), Content("Text & content"), Size("Size & angle"), Edit("Edit post"), Export("Export") }

@@ -8,7 +8,10 @@
 //   { cmd: "begin", id, format, width, height, quality, text: [[k, v]...], xmp, wm: { exportId, cellPx } | null }
 //   { cmd: "strip", id, y, height, rgba: ArrayBuffer (transferred) }
 //   { cmd: "end", id }
-// Worker -> main: { ev: "ready", id, watermark: bool } | { ev: "ack", id, y } | { ev: "done", id, blob, mime, watermarked } | { ev: "error", id, message }
+//   { cmd: "hold", id, width, height }  (then strip/end as above: keeps the raw pixels, encodes nothing)
+//   { cmd: "finalize", id, src: <held id>, format, quality, text, xmp, wm }  (watermark + encode a held render)
+//   { cmd: "drop", id }  (forget a held render)
+// Worker -> main: { ev: "ready", id, watermark: bool } | { ev: "ack", id, y } | { ev: "held", id } | { ev: "done", id, blob, mime, watermarked } | { ev: "error", id, message }
 
 let wm = null;
 const wmReady = import(new URL("wm/xps-watermark.mjs", self.location.href).href)
@@ -305,7 +308,52 @@ self.onmessage = (e) => {
   });
 };
 
+// Held renders: the pixels of a background pre-render, kept raw (no watermark, no encoding)
+// until the user saves / shares / copies. Only then is the export logged and its id known, so the
+// watermark and metadata are applied at "finalize" (which may run several times on one held render).
+const held = new Map();
+
+async function finalize(m) {
+  const src = held.get(m.src);
+  if (!src || !src.done) throw new Error("The prepared picture is gone. Please try again.");
+  await wmReady;
+  const comment = m.text.filter(([k]) => k === "XPS-Stamp").map(([k, v]) => `${k}=${v}`).join("\n");
+  const w = src.width, h = src.height;
+  let writer;
+  if (m.format === "png") writer = new PngWriter(w, h, m.text, m.xmp);
+  else if (m.format === "jpeg") writer = new JpegWriter(w, h, m.quality, comment, m.xmp);
+  else writer = new WebpWriter(w, h, m.quality, m.xmp);
+  let useWm = !!(m.wm && wm && wm.embedWatermark), wmError = null;
+  for (const s of src.strips) {
+    // The held strip stays untouched (the watermark differs per export): embed into a copy.
+    const rgba = useWm ? s.rgba.slice() : s.rgba;
+    if (useWm) {
+      try { wm.embedWatermark(rgba, w, s.height, s.y, h, m.wm.exportId, m.wm.cellPx); }
+      catch (err) { useWm = false; wmError = String(err && err.message || err); }
+    }
+    const last = s.y + s.height >= h;
+    if (m.format === "png") await writer.rows(rgba, s.height);
+    else if (m.format === "jpeg") writer.rows(rgba, s.height, last);
+    else writer.rows(rgba, s.height, s.y);
+  }
+  const blob = await writer.finish();
+  self.postMessage({ ev: "done", id: m.id, blob, mime: blob.type, watermarked: useWm, wmError });
+}
+
 async function handle(m) {
+  if (m.cmd === "hold") {
+    held.set(m.id, { width: m.width, height: m.height, strips: [], done: false });
+    self.postMessage({ ev: "ready", id: m.id, watermark: false });
+    return;
+  }
+  if (m.cmd === "drop") { held.delete(m.id); return; }
+  if (m.cmd === "finalize") { await finalize(m); return; }
+  const h = held.get(m.id);
+  if (h) {
+    if (m.cmd === "strip") { h.strips.push({ y: m.y, height: m.height, rgba: new Uint8Array(m.rgba) }); self.postMessage({ ev: "ack", id: m.id, y: m.y + m.height }); }
+    else if (m.cmd === "end") { h.done = true; self.postMessage({ ev: "held", id: m.id }); }
+    return;
+  }
   if (m.cmd === "begin") {
     await wmReady;
     const comment = m.text.filter(([k]) => k === "XPS-Stamp").map(([k, v]) => `${k}=${v}`).join("\n");
