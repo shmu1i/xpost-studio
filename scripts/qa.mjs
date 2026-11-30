@@ -10,6 +10,7 @@ import { unzipSync } from "fflate";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { markTestExports, postTestExport } from "./test-exports.mjs";
 
 const BASE = (process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:8787").replace(/\/$/, "");
 // The UI checks drive the classic editor (the Compose app at / has its own suite: compose-app/scripts/app-e2e.mjs).
@@ -61,6 +62,7 @@ async function newPage({ viewport = { width: 1600, height: 1400 }, mobile = fals
     locale: "en-US",
   });
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+  await markTestExports(ctx);
   const page = await ctx.newPage();
   page.on("pageerror", (e) => consoleErrors.push({ group, type: "pageerror", text: e.message }));
   page.on("console", (m) => {
@@ -467,8 +469,8 @@ groups.api = async () => {
   check("old version of an edited post -> latestVersionId + first warning", edited.body.latestVersionId === "2110118594252083408" && /older version/.test(edited.body.warnings[0] ?? ""), JSON.stringify({ l: edited.body.latestVersionId, w: edited.body.warnings }));
   check("warnings are plain language (no source names)", ![...edited.body.warnings, ...early.body.warnings, ...rt.body.warnings].some((w) => /fxtwitter|vxtwitter|syndication|fallback/i.test(w)), JSON.stringify([...early.body.warnings, ...rt.body.warnings]));
   check("the post itself does not also trigger the 'conversation' warning", !(await t(`/api/tweet/1623010218002219008?thread=1`)).body.warnings.some((w) => /conversation/.test(w)));
-  const ctype = await t(`/api/exports`, { method: "POST", headers: { "Content-Type": "text/plain; x=application/json" }, body: "{}" });
-  check("exports: MIME essence must be application/json", ctype.r.status === 415, String(ctype.r.status));
+  const ctype = await postTestExport(BASE, "{}", { headers: { "Content-Type": "text/plain; x=application/json" } });
+  check("exports: MIME essence must be application/json", ctype.status === 415, String(ctype.status));
 };
 
 /* --------------------------------------------------------------- input */

@@ -182,10 +182,25 @@ npx wrangler pages secret put ADMIN_TOKEN --project-name xpost-studio
 npx wrangler pages secret put STAMP_SECRET --project-name xpost-studio
 ```
 
+## Testing
+
 Test scripts take the base URL as an argument or `BASE_URL`, e.g.
 `BASE_URL=https://xpost-studio.pages.dev ADMIN_TOKEN=... npm run test:admin`.
-Exports made by test runs are flagged `is_test` and left out of the admin stats (see API.md); with
-`ADMIN_TOKEN` set, the Compose test scripts also mark them explicitly and skip the export rate limit.
+
+Test exports must never count in the admin stats:
+
+- **Set `ADMIN_TOKEN`** in the environment for every test run (read it from a file or a secret
+  store; never paste its value into a command line, a log or a commit). With it, test exports are
+  marked `is_test` explicitly and skip the per-IP export rate limit.
+- **Go through the helper.** Every script that makes exports, through a browser or directly,
+  uses [`scripts/test-exports.mjs`](scripts/test-exports.mjs): `markTestExports(context)` for
+  Playwright contexts (`openApp` in `compose-app/scripts/app-test.mjs` already does it) and
+  `postTestExport(base, body)` for direct `fetch` calls. Do not call `/api/exports` by hand or
+  spoof a phone User-Agent without it.
+- As a backstop the Worker also flags non-browser User-Agents, headless Chrome and the internal IPs
+  listed on the admin page (Exclusions tab); see `POST /api/exports` in API.md.
+
+`node scripts/classify-test.mjs` runs the unit checks for the IP / owner-cookie rules (no server).
 
 ## Troubleshooting
 

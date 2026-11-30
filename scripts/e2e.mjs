@@ -5,6 +5,7 @@ import { chromium } from "playwright-core";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { markTestExports } from "./test-exports.mjs";
 
 const BASE = process.argv[2] ?? "http://localhost:8787";
 const OUT = join(process.cwd(), "test-output");
@@ -56,6 +57,7 @@ async function openPost(page, id) {
 
 const browser = await chromium.launch({ executablePath: findChrome(), headless: true });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, deviceScaleFactor: 1 });
+await markTestExports(ctx);
 const page = await ctx.newPage();
 page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
 page.on("console", (m) => m.type() === "error" && console.log("CONSOLE", m.text()));
@@ -130,6 +132,7 @@ if (run("hebrew")) {
 }
 if (run("mobile")) {
   const m = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await markTestExports(m);
   const mp = await m.newPage();
   await mp.goto(`${BASE}/?id=2126562531678322893`);
   await mp.getByTestId("post-meta").filter({ hasText: "Source:" }).waitFor({ timeout: 60_000 });

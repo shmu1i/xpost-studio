@@ -1,4 +1,4 @@
-// XPost Studio admin page: export stats, export log and image verification.
+// XPost Studio admin page: export stats, export log, image verification, and exclusions (internal IPs, owner device).
 // All data is rendered with textContent / DOM nodes, never as HTML (records contain user agents,
 // referers and other client-controlled strings).
 import { readMetadata, STAMP_RE } from "./meta.js";
@@ -36,10 +36,13 @@ try { token = sessionStorage.getItem(TOKEN_KEY); } catch { /* storage blocked: s
 
 class AuthError extends Error {}
 
-async function api(path, params = {}) {
+async function api(path, params = {}, { method = "GET", body: payload } = {}) {
   const url = new URL(path, location.origin);
   for (const [k, v] of Object.entries(params)) if (v != null && v !== "") url.searchParams.set(k, v);
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+  const headers = { Authorization: `Bearer ${token}` };
+  if (payload !== undefined) headers["Content-Type"] = "application/json";
+  // Same-origin, so the owner-device cookie is stored / sent (credentials: "same-origin" is the default).
+  const res = await fetch(url, { method, headers, cache: "no-store", body: payload === undefined ? undefined : JSON.stringify(payload) });
   let body = null;
   try { body = await res.json(); } catch { /* non-JSON error */ }
   if (res.status === 401) throw new AuthError(body?.error ?? "Wrong admin token");
@@ -100,12 +103,13 @@ function enterApp() {
   selectTab(location.hash.slice(1) || "stats");
   loadStats();
   loadExports(true);
+  loadSettings();
 }
 
 /* ------------------------------------------------------------------- tabs */
 
 function selectTab(name) {
-  if (!["stats", "exports", "verify"].includes(name)) name = "stats";
+  if (!["stats", "exports", "verify", "settings"].includes(name)) name = "stats";
   for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
   for (const s of document.querySelectorAll(".tab")) show(s, s.id === `tab-${name}`);
   if (location.hash.slice(1) !== name) history.replaceState(null, "", `#${name}`);
@@ -115,16 +119,20 @@ for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("c
 /* ------------------------------------------------------------------ stats */
 
 $("days").addEventListener("change", () => loadStats());
-// Test exports (headless browsers, X-XPS-Test) are left out unless this is on. It starts off on every visit.
+// Test exports (scripts, headless browsers, internal IPs, X-XPS-Test) and the owner's own exports
+// are left out unless these are on. Both start off on every visit.
 const includeTests = () => ($("include-tests").checked ? 1 : null);
-$("include-tests").addEventListener("change", () => { loadStats(); loadExports(true); });
+const includeOwner = () => ($("include-owner").checked ? 1 : null);
+const reloadData = () => { loadStats(); loadExports(true); };
+$("include-tests").addEventListener("change", reloadData);
+$("include-owner").addEventListener("change", reloadData);
 
 async function loadStats() {
   const days = Number($("days").value);
   const errBox = $("stats-error");
   show(errBox, false);
   try {
-    const s = await api("/api/admin/stats", { days, top: 10, includeTests: includeTests() });
+    const s = await api("/api/admin/stats", { days, top: 10, includeTests: includeTests(), includeOwner: includeOwner() });
     renderTiles(s, days);
     renderChart(s.perDay, days);
     renderBars($("top-posts"), s.topPosts.map((p) => ({
@@ -235,7 +243,7 @@ async function loadExports(reset) {
   const more = $("more");
   more.disabled = true;
   try {
-    const r = await api("/api/admin/exports", { limit: 50, cursor, includeTests: includeTests(), ...filters });
+    const r = await api("/api/admin/exports", { limit: 50, cursor, includeTests: includeTests(), includeOwner: includeOwner(), ...filters });
     if (reset) list.replaceChildren();
     if (r.stampValid !== undefined) {
       note.textContent = r.stampValid ? "Stamp signature is valid (issued by this server)." : "Stamp signature is NOT valid: it was not issued by this server, or the key changed.";
@@ -260,7 +268,10 @@ function recordCard(x) {
   return h("article", { class: "rec" },
     h("div", { class: "rec-head" },
       h("span", { class: "rec-id" }, x.stamp),
-      x.isTest ? h("span", { class: "chip warn", title: "Made by an automated test: not counted in the stats" }, "test") : null,
+      h("span", { class: "chips" },
+        x.isOwner ? h("span", { class: "chip ok", title: "Made from one of your own browsers: not counted in the stats" }, "me") : null,
+        x.isTest ? h("span", { class: "chip warn", title: "Made by a test (script, headless browser or internal IP): not counted in the stats" }, "test") : null,
+      ),
       h("span", { class: "rec-time" }, dateTime(x.createdAt)),
     ),
     h("div", { class: "rec-grid" },
@@ -457,6 +468,134 @@ function renderVerdict(meta, wm, found) {
   if (meta.stamp && !STAMP_RE.test(meta.stamp)) chips.push(h("span", { class: "chip warn" }, "Malformed stamp"));
   $("verdict").replaceChildren(...chips);
 }
+
+/* ------------------------------------------------------------- exclusions */
+
+let whoami = null;
+
+async function loadSettings() {
+  loadOwnerDevice();
+  loadInternalIps();
+}
+
+async function loadOwnerDevice() {
+  const box = $("owner-error");
+  show(box, false);
+  const toggle = $("owner-device");
+  try {
+    const r = await api("/api/admin/owner-device");
+    toggle.checked = r.ownerDevice;
+    toggle.disabled = false;
+  } catch (e) {
+    handleError(e, box);
+  }
+}
+
+$("owner-device").addEventListener("change", async (e) => {
+  const toggle = e.target;
+  const box = $("owner-error");
+  show(box, false);
+  toggle.disabled = true;
+  try {
+    const r = await api("/api/admin/owner-device", {}, { method: toggle.checked ? "POST" : "DELETE" });
+    toggle.checked = r.ownerDevice;
+  } catch (err) {
+    toggle.checked = !toggle.checked;
+    handleError(err, box);
+  } finally {
+    toggle.disabled = false;
+  }
+});
+
+async function loadInternalIps() {
+  const errBox = $("ips-error");
+  show(errBox, false);
+  try {
+    const [who, list] = await Promise.all([api("/api/admin/whoami-ip"), api("/api/admin/internal-ips")]);
+    whoami = who;
+    renderWhoami();
+    renderIps(list.items);
+  } catch (e) {
+    handleError(e, errBox);
+  }
+}
+
+function renderWhoami() {
+  const w = whoami;
+  const p = $("my-ip");
+  if (!w?.ip) {
+    p.textContent = "Your current IP is not known (no CF-Connecting-IP header: local development?).";
+    $("add-my-ip").disabled = true;
+    show($("add-my-64"), false);
+    return;
+  }
+  p.replaceChildren(h("span", {}, "Your current IP: ", h("span", { class: "mono" }, w.ip),
+    w.internal ? h("span", {}, " · already internal (", h("span", { class: "mono" }, w.internal), ")") : null));
+  $("add-my-ip").disabled = false;
+  const b64 = $("add-my-64");
+  show(b64, !!w.prefix64);
+  if (w.prefix64) b64.textContent = `Add my /64 (${w.prefix64})`;
+}
+
+function renderIps(items) {
+  const list = $("ips-list");
+  if (!items.length) { list.replaceChildren(h("li", { class: "empty" }, "No internal IPs yet.")); return; }
+  list.replaceChildren(...items.map((x) => h("li", {},
+    h("div", { class: "ip-main" },
+      h("span", { class: "mono" }, x.ip),
+      h("span", { class: "muted small" }, [x.label, x.createdAt ? `added ${dateTime(x.createdAt)}` : null].filter(Boolean).join(" · ")),
+    ),
+    h("button", { class: "btn ghost small", type: "button", onclick: (e) => removeIp(x.ip, e.currentTarget) }, "Remove"),
+  )));
+}
+
+async function addIp(ip, label, btn) {
+  const msg = $("ips-msg");
+  const errBox = $("ips-error");
+  show(msg, false);
+  show(errBox, false);
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api("/api/admin/internal-ips", {}, { method: "POST", body: { ip, label: label || null } });
+    msg.textContent = `${r.created ? "Added" : "Updated"} ${r.item?.ip ?? ip}. ${fmt.format(r.flagged)} existing export${r.flagged === 1 ? "" : "s"} marked as test.`;
+    show(msg);
+    await loadInternalIps();
+    if (r.flagged) reloadData();
+    return true;
+  } catch (e) {
+    handleError(e, errBox);
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function removeIp(ip, btn) {
+  if (!confirm(`Remove ${ip} from the internal IPs? Exports already marked as tests stay marked.`)) return;
+  const msg = $("ips-msg");
+  const errBox = $("ips-error");
+  show(msg, false);
+  show(errBox, false);
+  btn.disabled = true;
+  try {
+    await api(`/api/admin/internal-ips/${encodeURIComponent(ip)}`, {}, { method: "DELETE" });
+    msg.textContent = `Removed ${ip}.`;
+    show(msg);
+    await loadInternalIps();
+  } catch (e) {
+    btn.disabled = false;
+    handleError(e, errBox);
+  }
+}
+
+$("add-my-ip").addEventListener("click", (e) => whoami?.ip && addIp(whoami.ip, $("ip-form").elements.label.value.trim(), e.currentTarget));
+$("add-my-64").addEventListener("click", (e) => whoami?.prefix64 && addIp(whoami.prefix64, $("ip-form").elements.label.value.trim(), e.currentTarget));
+$("ip-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const ok = await addIp(form.elements.ip.value.trim(), form.elements.label.value.trim(), e.submitter);
+  if (ok) form.reset();
+});
 
 /* ------------------------------------------------------------------- boot */
 

@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { markTestExports } from "../../scripts/test-exports.mjs";
 
 const BASE = process.argv[2] ?? "http://localhost:8090";
 const OUT = process.env.OUT ?? join(process.cwd(), "spike-output");
@@ -19,6 +20,7 @@ const browser = await chromium.launch({ executablePath: chrome, headless: true }
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
   permissions: ["clipboard-read", "clipboard-write"],
   userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36" });
+await markTestExports(ctx);
 const page = await ctx.newPage();
 const cdp = await ctx.newCDPSession(page);
 page.on("pageerror", (e) => console.log("PAGEERROR", e.message));

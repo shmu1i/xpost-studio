@@ -2,12 +2,14 @@
 // Usage: BASE_URL=... ADMIN_TOKEN=... node scripts/admin-verify.mjs <image>...
 import { chromium } from "playwright-core";
 import { join } from "node:path";
-import { findChrome } from "./app-test.mjs";
+import { findChrome, markTestExports } from "./app-test.mjs";
 
 const BASE = (process.env.BASE_URL ?? "http://localhost:8788").replace(/\/$/, "");
 const OUT = process.env.OUT ?? join(process.cwd(), "test-output", "admin");
 const browser = await chromium.launch({ executablePath: findChrome(), headless: true });
-const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })).newPage();
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+await markTestExports(ctx);
+const page = await ctx.newPage();
 await page.goto(`${BASE}/admin/`);
 await page.fill("#token", process.env.ADMIN_TOKEN);
 await page.click("#login-form button[type=submit]");

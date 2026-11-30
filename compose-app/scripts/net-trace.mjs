@@ -1,7 +1,8 @@
 import { chromium } from "playwright-core";
-import { PHONE, findChrome } from "./app-test.mjs";
+import { PHONE, findChrome, markTestExports } from "./app-test.mjs";
 const b = await chromium.launch({ executablePath: findChrome(), headless: true });
 const ctx = await b.newContext({ ...PHONE, serviceWorkers: "block" });
+await markTestExports(ctx);
 const page = await ctx.newPage();
 const cdp = await ctx.newCDPSession(page);
 await cdp.send("Network.enable");

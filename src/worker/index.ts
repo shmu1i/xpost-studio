@@ -60,7 +60,7 @@ function preflight(request: Request, pathname: string): Response {
     status: 204,
     headers: {
       "Access-Control-Allow-Origin": origin!,
-      "Access-Control-Allow-Methods": pathname === "/api/exports" ? "POST, OPTIONS" : "GET, OPTIONS",
+      "Access-Control-Allow-Methods": pathname === "/api/exports" ? "POST, OPTIONS" : "GET, POST, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": pathname === "/api/exports" ? "Content-Type, Authorization, X-XPS-Test" : "Content-Type, Authorization",
       "Access-Control-Max-Age": "86400",
       Vary: "Origin",
@@ -313,7 +313,8 @@ export default {
     }
 
     if (pathname.startsWith("/api/admin/")) {
-      if (request.method !== "GET") return restrictedJson({ ok: false, error: "Method not allowed", status: 405 }, 405, cors, { Allow: "GET, OPTIONS" });
+      // GET reads; POST / DELETE only on internal-ips and owner-device (handleAdmin checks per endpoint).
+      if (!["GET", "POST", "DELETE"].includes(request.method)) return restrictedJson({ ok: false, error: "Method not allowed", status: 405 }, 405, cors, { Allow: "GET, POST, DELETE, OPTIONS" });
       try {
         return await handleAdmin(request, env, pathname, cors);
       } catch (e) {

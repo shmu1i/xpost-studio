@@ -42,11 +42,16 @@
         <button role="tab" data-tab="stats" aria-selected="true">Overview</button>
         <button role="tab" data-tab="exports" aria-selected="false">Exports</button>
         <button role="tab" data-tab="verify" aria-selected="false">Verify image</button>
+        <button role="tab" data-tab="settings" aria-selected="false">Exclusions</button>
       </nav>
-      <div class="row end">
-        <label class="inline toggle" title="Exports made by automated tests (headless browsers, or marked with the admin token)">
+      <div class="row end gap-l">
+        <label class="inline toggle" title="Exports made by automated tests (scripts, headless browsers, internal IPs, or marked with the admin token)">
           <input id="include-tests" type="checkbox">
           <span class="muted small">Include test exports</span>
+        </label>
+        <label class="inline toggle" title="Exports made from browsers marked with &quot;Don't count exports from this browser&quot;">
+          <input id="include-owner" type="checkbox">
+          <span class="muted small">Include my own exports</span>
         </label>
       </div>
 
@@ -126,6 +131,39 @@
             <h3>Export record</h3>
             <div id="lookup-out"></div>
           </div>
+        </div>
+      </section>
+
+      <section id="tab-settings" class="tab" role="tabpanel" hidden>
+        <h2>Exclusions</h2>
+        <p class="muted">Exports matched here stay in the log, but the stats and the export list leave them out unless the toggles above are on.</p>
+
+        <div class="card">
+          <h3>This browser</h3>
+          <label class="inline switch">
+            <input id="owner-device" type="checkbox" disabled>
+            <span>Don't count exports from this browser</span>
+          </label>
+          <p class="muted small">Sets a cookie on this browser, so exports you make here are marked “me”. Do this on each phone or browser you use. Clearing site data, or changing the admin token, undoes it.</p>
+          <p id="owner-error" class="error" role="alert" hidden></p>
+        </div>
+
+        <div class="card">
+          <h3>Internal IPs</h3>
+          <p class="muted small">Exports from these addresses count as tests, including the ones already logged. An IPv6 /64 covers a whole home network (its addresses rotate inside it). Removing an entry does not un-mark past exports.</p>
+          <p id="my-ip" class="note"></p>
+          <div class="row gap wrap-gap">
+            <button id="add-my-ip" class="btn ghost small" type="button" disabled>Add my current IP</button>
+            <button id="add-my-64" class="btn ghost small" type="button" hidden>Add my /64</button>
+          </div>
+          <form id="ip-form" class="ip-form" autocomplete="off">
+            <label class="field"><span>IP or IPv6 /64</span><input name="ip" placeholder="203.0.113.7 or 2001:db8:1:2::/64" spellcheck="false" autocapitalize="off" required></label>
+            <label class="field"><span>Label</span><input name="label" placeholder="office, CI…" maxlength="100"></label>
+            <div class="row end"><button class="btn primary small" type="submit">Add</button></div>
+          </form>
+          <p id="ips-msg" class="note" hidden></p>
+          <p id="ips-error" class="error" role="alert" hidden></p>
+          <ul id="ips-list" class="ips"></ul>
         </div>
       </section>
     </div>

@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PHONE, findChrome } from "./app-test.mjs";
+import { PHONE, findChrome, markTestExports } from "./app-test.mjs";
 
 const BASE = (process.env.BASE_URL ?? "http://localhost:8090").replace(/\/$/, "");
 const ID = process.argv[2] ?? "2127055083405779211";
@@ -40,10 +40,12 @@ const browser = await chromium.launch({ executablePath: findChrome(), headless: 
 try {
   for (let i = 0; i < RUNS; i++) {
     const ctx = await browser.newContext({ ...PHONE, serviceWorkers: "block" });
+    await markTestExports(ctx);
     await run(`cold-${i + 1}`, ctx, { cold: true });
     await ctx.close();
   }
   const warm = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "xps-load-")), { executablePath: findChrome(), headless: true, ...PHONE });
+  await markTestExports(warm);
   const p = await warm.newPage(); await p.goto(`${BASE}/?id=${ID}`); await p.waitForTimeout(8000); await p.close();
   for (let i = 0; i < RUNS; i++) await run(`repeat-${i + 1}`, warm, { cold: false });
   await warm.close();

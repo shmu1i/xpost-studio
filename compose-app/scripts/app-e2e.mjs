@@ -253,11 +253,13 @@ try {
     const SHARE_AT = [227, 804]; // Customize | Copy | Share | Save at 390 px (Save stays at the right, see "taps")
     async function shareContext(init, opts = {}) {
       const c = await browser.newContext({ ...PHONE, permissions: ["clipboard-read", "clipboard-write"], acceptDownloads: true, ...opts });
+      await markTestExports(c);
       await c.addInitScript(init);
       const p = await c.newPage();
       p.on("pageerror", (e) => console.log("PAGEERROR", e.message));
       const posts = [];
-      await p.route("**/api/exports", (r) => { if (r.request().method() === "POST") posts.push(Date.now()); return r.continue(); });
+      // fallback(), not continue(): the context's markTestExports route still adds the test headers.
+      await p.route("**/api/exports", (r) => { if (r.request().method() === "POST") posts.push(Date.now()); return r.fallback(); });
       await p.goto(BASE + "/?id=20");
       await waitPost(p, "20");
       return { c, p, posts };
@@ -397,6 +399,7 @@ try {
     // 4. The row at the narrowest common phone width.
     {
       const c = await browser.newContext({ ...PHONE, viewport: { width: 360, height: 780 } });
+      await markTestExports(c);
       const p = await c.newPage();
       await p.goto(BASE + "/?id=20");
       await waitPost(p, "20");

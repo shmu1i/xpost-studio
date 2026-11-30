@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
+import { markTestExports } from "./test-exports.mjs";
 
 const BASE = (process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:8788").replace(/\/$/, "");
 const OUT = join(process.cwd(), "test-output", "admin");
@@ -70,6 +71,7 @@ try {
   // 1. Classic app loads and fetches /api/tweet/20.
   {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await markTestExports(ctx);
     const page = await ctx.newPage();
     const tweet = page.waitForResponse((r) => r.url().includes("/api/tweet/20"), { timeout: 30_000 }).catch(() => null);
     await page.goto(`${BASE}/classic/?id=20`);
@@ -82,6 +84,7 @@ try {
 
   for (const [label, opts] of [["mobile", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }], ["desktop", { viewport: { width: 1280, height: 900 } }]]) {
     const ctx = await browser.newContext(opts);
+    await markTestExports(ctx);
     const page = await ctx.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));

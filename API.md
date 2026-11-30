@@ -26,7 +26,7 @@ The XPost Studio Worker serves the editor and a small JSON API under `/api/*`.
 |---|---|---|
 | `GET /api/tweet/:id`, `/api/media`, `/api/health` | `*` | `GET, HEAD, OPTIONS` |
 | `POST /api/exports` | the deployment's own origin (`PUBLIC_ORIGIN`), `http(s)://localhost:<any port>`, `127.0.0.1`, `[::1]` | `POST, OPTIONS` |
-| `GET /api/admin/*` | same as `POST /api/exports` | `GET, OPTIONS` |
+| `/api/admin/*` | same as `POST /api/exports` | `GET, POST, DELETE, OPTIONS` (POST / DELETE only where listed below) |
 
 Preflight for the restricted endpoints returns `403` for other origins; a POST carrying a foreign `Origin` header is rejected with `403`. Requests without an `Origin` header (curl, native apps) are allowed. Allowed request headers: `Content-Type, Authorization` (plus `X-XPS-Test` for `POST /api/exports`).
 
@@ -339,7 +339,13 @@ POST /api/exports
 - `exportId`: 12 URL-safe random chars (72 bits).
 - `stamp`: `XS1-<exportId>-<6 chars>`, 23 ASCII chars. The last part is an HMAC of the id, which lets the admin lookup tell a real stamp from a forged one. Embed it in PNG `tEXt`, JPEG/WebP EXIF/XMP and the invisible watermark.
 - The server also stores `CF-Connecting-IP`, `request.cf` country, region, city, ASN and AS organization, `User-Agent`, `Referer`, `Origin` and the time.
-- **Test exports.** An export is stored with `is_test = 1` when its `User-Agent` contains `HeadlessChrome` (Playwright/Puppeteer headless), or when the request sends `X-XPS-Test: 1` together with a valid `Authorization: Bearer <ADMIN_TOKEN>` (so a headed test browser can opt in, but nobody else can hide their exports). Test exports get a real `exportId` and `stamp` like any other, but the admin stats and log leave them out unless `includeTests=1`. Only requests with the valid admin token are exempt from the rate limit; a headless User-Agent alone is not.
+- **Test exports.** An export is stored with `is_test = 1` when any of these holds:
+  - the request sends `X-XPS-Test: 1` together with a valid `Authorization: Bearer <ADMIN_TOKEN>` (so a headed test browser can opt in, but nobody else can hide their exports);
+  - its `User-Agent` does not start with `Mozilla/` (every browser's does; `node`, `curl/…`, `python-requests/…`, an empty or missing UA do not), or contains `HeadlessChrome` (Playwright/Puppeteer headless);
+  - its `CF-Connecting-IP` is an internal IP, or falls inside an internal IPv6 /64 (see [`/api/admin/internal-ips`](#apiadmininternal-ips)). The list is cached per Worker isolate for about 60 seconds, so a new entry can take a minute to apply to new exports everywhere (existing rows are flagged at once).
+
+  Test exports get a real `exportId` and `stamp` like any other, but the admin stats and log leave them out unless `includeTests=1`. Only requests with the valid admin token are exempt from the rate limit; the other rules are not.
+- **Owner exports.** When the request carries a valid `xps_owner` cookie (set by [`POST /api/admin/owner-device`](#apiadminowner-device)), the export is stored with `is_owner = 1`. The admin stats and log leave these out unless `includeOwner=1`. The Compose app's `fetch` to `/api/exports` is same-origin, so the browser sends the cookie on its own. `is_test` and `is_owner` are independent.
 
 Errors: `400` (validation, with a message naming the field), `403` (origin not allowed), `405`, `413` (body too large), `415` (not JSON), `429` (rate limit: 30 per minute and 1000 per day per IP; has `Retry-After: 60`), `500`.
 
@@ -347,9 +353,9 @@ Errors: `400` (validation, with a message naming the field), `403` (origin not a
 
 ## Admin endpoints
 
-Both require `Authorization: Bearer <ADMIN_TOKEN>` (Worker secret). They return `401` with `WWW-Authenticate` for a wrong or missing token, and `503` if the secret is not set. Responses are `Cache-Control: no-store`.
+All require `Authorization: Bearer <ADMIN_TOKEN>` (Worker secret). They return `401` with `WWW-Authenticate` for a wrong or missing token, `405` for a method an endpoint does not take, and `503` if the secret is not set. Responses are `Cache-Control: no-store`.
 
-Both leave out test exports (see `POST /api/exports`) unless `includeTests=1` is passed. A lookup by `stamp` or `exportId` always finds the export, test or not, so test images still verify.
+The exports log and the stats leave out test exports unless `includeTests=1`, and the owner's own exports unless `includeOwner=1` (see `POST /api/exports`). A lookup by `stamp` or `exportId` always finds the export, test, owner or not, so test images still verify.
 
 ### `GET /api/admin/exports`
 
@@ -360,6 +366,7 @@ Both leave out test exports (see `POST /api/exports`) unless `includeTests=1` is
 | `stamp` | none | Look up the export behind a stamp found in an image. Adds `stampValid: boolean` to the response. |
 | `exportId`, `postId`, `ip`, `country` | none | Exact-match filters. |
 | `includeTests` | off | `1` also lists test exports. |
+| `includeOwner` | off | `1` also lists the owner's own exports. |
 
 ```json
 { "ok": true,
@@ -367,10 +374,10 @@ Both leave out test exports (see `POST /api/exports`) unless `includeTests=1` is
                "ip": "203.0.113.7", "country": "US", "region": "New Jersey", "city": "Lakewood", "asn": 701,
                "asOrganization": "Verizon Business", "userAgent": "Mozilla/5.0 ...", "referer": null, "origin": null,
                "postId": null, "format": "jpeg", "scale": 1.5, "width": 1080, "height": 1350, "theme": null,
-               "clientLang": "en-US", "clientTz": "UTC", "viewportWidth": 390, "viewportHeight": 844, "isTest": false } ],
+               "clientLang": "en-US", "clientTz": "UTC", "viewportWidth": 390, "viewportHeight": 844, "isTest": false, "isOwner": false } ],
   "nextCursor": "MTc5NTk3MjUzMzEyNDpmSGlEQlhFc3pwelI" }
 ```
-Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `scale`, `width`, `height` and `isTest` is nullable. `nextCursor` is `string | null`.
+Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `scale`, `width`, `height`, `isTest` and `isOwner` is nullable. `nextCursor` is `string | null`.
 
 ### `GET /api/admin/stats`
 
@@ -379,9 +386,10 @@ Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `s
 | `days` | 30 | 1-366, the window for everything except `total`. |
 | `top` | 20 | 1-100, the length of `topPosts` and `countries`. |
 | `includeTests` | off | `1` counts test exports too. The response echoes it as `includeTests: boolean`. |
+| `includeOwner` | off | `1` counts the owner's own exports too. Echoed as `includeOwner: boolean`. |
 
 ```json
-{ "ok": true, "days": 7, "includeTests": false, "total": 30, "totalInRange": 30,
+{ "ok": true, "days": 7, "includeTests": false, "includeOwner": false, "total": 30, "totalInRange": 30,
   "perDay": [ { "day": "2026-11-29", "count": 30 } ],
   "topPosts": [ { "postId": "20", "count": 27 } ],
   "countries": [ { "country": "US", "count": 30 } ],
@@ -393,11 +401,42 @@ Every `ExportRecord` field except `exportId`, `stamp`, `createdAt`, `format`, `s
 curl -H "Authorization: Bearer $ADMIN_TOKEN" "$BASE_URL/api/admin/stats?days=7"
 ```
 
+### `/api/admin/internal-ips`
+
+Exports from these addresses are test exports (`is_test = 1`). An entry is an exact IPv4 or IPv6 address, or an IPv6 /64 prefix (home IPv6 addresses rotate inside their /64). Entries are stored in canonical form: IPv6 lowercase and compressed (RFC 5952), a /64 as its network address, e.g. `2600:4040:a33a:a300::/64`; an IPv4-mapped IPv6 address is stored as IPv4. Other prefix lengths, and IPv4 prefixes, are rejected with `400`. Matching compares the parsed addresses, so any textual form of a client IP matches.
+
+- `GET /api/admin/internal-ips` → `{ "ok": true, "items": [ { "ip": "203.0.113.7", "label": "dev machine", "createdAt": 1796040000000 } ] }` (`InternalIp`; `label` and `createdAt` are nullable), newest first.
+- `POST /api/admin/internal-ips` with `{"ip": "2600:4040:a33a:a300::/64", "label": "home"}` (`label` optional, max 100 chars) → `201` for a new entry, `200` when it already existed (the label is updated when given):
+  ```json
+  { "ok": true, "created": true, "item": { "ip": "2600:4040:a33a:a300::/64", "label": "home", "createdAt": 1796040000000 }, "flagged": 12 }
+  ```
+  `flagged` is how many existing exports from that IP / prefix were changed to `is_test = 1`.
+- `DELETE /api/admin/internal-ips/:ip` (URL-encode the `/` of a prefix: `…/internal-ips/2600%3A4040%3Aa33a%3Aa300%3A%3A%2F64`) → `{ "ok": true, "removed": "<ip>" }`, or `404`. Removing an entry does not un-flag exports already marked as tests.
+
+### `GET /api/admin/whoami-ip`
+
+The caller's `CF-Connecting-IP`, for the admin page's "Add my current IP" / "Add my /64" buttons:
+```json
+{ "ok": true, "ip": "2600:4040:a33a:a300:1c2d:3e4f:5a6b:7c8d", "family": "ipv6",
+  "prefix64": "2600:4040:a33a:a300::/64", "internal": null, "ownerDevice": false }
+```
+`prefix64` is `null` for IPv4. `internal` is the matching `internal_ips` entry, or `null` (read fresh, not from the cache). `ownerDevice` says whether this browser sent a valid `xps_owner` cookie.
+
+### `/api/admin/owner-device`
+
+Marks the calling browser as one of the owner's ("Don't count exports from this browser" on the admin page), so its exports are stored with `is_owner = 1`.
+
+- `GET` → `{ "ok": true, "ownerDevice": boolean }`.
+- `POST` → `{ "ok": true, "ownerDevice": true }` and `Set-Cookie: xps_owner=<deviceId>.<mac>; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax` (400 days, the browser maximum). `deviceId` is 128 random bits (an existing valid cookie keeps its id); `mac` is an HMAC-SHA256 of it keyed with `ADMIN_TOKEN`, so changing the token unmarks every device.
+- `DELETE` → `{ "ok": true, "ownerDevice": false }` and a `Set-Cookie` that clears the cookie.
+
+The cookie is `HttpOnly`, so page scripts cannot read it; use `GET` to see the state.
+
 ---
 
 ## Setup notes
 
-- D1 database `xpost-studio`, bound as `DB`. The schema is in `migrations/`:
+- D1 database `xpost-studio`, bound as `DB`. The schema is in `migrations/` (`exports`, and `internal_ips` from `0003`):
   `npm run db:migrate:remote` (or `npm run db:migrate:local`).
 - Secret: `npx wrangler pages secret put ADMIN_TOKEN --project-name xpost-studio`. Locally, put `ADMIN_TOKEN=...` in `.dev.vars` (gitignored). Optional secret `STAMP_SECRET` keys the stamp HMAC; without it, `ADMIN_TOKEN` is used. Changing the key invalidates `stampValid` for older stamps, but they can still be looked up.
 - **Color hints:** "auto color" is computed on the client. The Worker does not decode images (no wasm decoder). The Compose/Skia client already has the decoded avatar and media bitmaps and can sample a downscaled copy cheaply. Article images carry X's own `palette` when available.

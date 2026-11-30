@@ -1,10 +1,27 @@
-import type { ExportListResponse, ExportRecord, ExportRequest, ExportResponse, ExportStatsResponse } from "../shared/types";
+import type { ExportListResponse, ExportRecord, ExportRequest, ExportResponse, ExportStatsResponse, InternalIp } from "../shared/types";
+import {
+  internalIpRules,
+  invalidateInternalIps,
+  isTestUserAgent,
+  matchIp,
+  newDeviceId,
+  ownerClearCookie,
+  ownerCookieValue,
+  ownerDevice,
+  ownerSetCookie,
+  parseIp,
+  parseIpRule,
+  prefix64,
+  type IpRule,
+} from "./classify";
 
 /*
  * Export fingerprint log (D1 table `exports`, see migrations/).
  * POST /api/exports records who exported what and returns a stamp the client embeds in the image.
  * GET /api/admin/exports and /api/admin/stats read it back (bearer ADMIN_TOKEN).
- * Test exports (is_test = 1) are left out of both unless `includeTests=1`: see isTestExport.
+ * Test exports (is_test = 1) are left out of both unless `includeTests=1` (see isTestExport), and the
+ * owner's own exports (is_owner = 1, from a browser with the xps_owner cookie) unless `includeOwner=1`.
+ * /api/admin/internal-ips manages the IPs whose exports are tests; /api/admin/owner-device sets the cookie.
  */
 
 const RATE_WINDOW_MS = 60_000;
@@ -126,7 +143,7 @@ export async function handleCreateExport(request: Request, env: Env, cors: JsonH
 
   const now = Date.now();
   const ip = request.headers.get("CF-Connecting-IP") ?? null;
-  const { isTest, trusted } = await isTestExport(request, env);
+  const [{ isTest, trusted }, owner] = await Promise.all([isTestExport(request, env, ip), ownerDevice(request, env)]);
   // Rate limit per IP, counted from the log itself (indexed on ip, created_at). Only test runs that
   // prove themselves with the admin token are exempt; a headless browser alone is not.
   if (ip && !trusted) {
@@ -147,8 +164,8 @@ export async function handleCreateExport(request: Request, env: Env, cors: JsonH
   const e = v.value;
   await env.DB.prepare(
     `INSERT INTO exports (id, stamp, created_at, ip, country, region, city, asn, as_org, user_agent, referer, origin,
-       post_id, format, scale, width, height, theme, client_lang, client_tz, viewport_w, viewport_h, is_test)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)`,
+       post_id, format, scale, width, height, theme, client_lang, client_tz, viewport_w, viewport_h, is_test, is_owner)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)`,
   )
     .bind(
       exportId,
@@ -174,6 +191,7 @@ export async function handleCreateExport(request: Request, env: Env, cors: JsonH
       e.client?.viewport?.width ?? null,
       e.client?.viewport?.height ?? null,
       isTest ? 1 : 0,
+      owner ? 1 : 0,
     )
     .run();
   const out: ExportResponse = { ok: true, exportId, stamp };
@@ -182,14 +200,17 @@ export async function handleCreateExport(request: Request, env: Env, cors: JsonH
 
 /**
  * Test exports still get a real id and stamp (watermark tests decode them), but don't count in the
- * admin stats. A request is a test when its User-Agent is a headless Chrome (Playwright/Puppeteer),
- * or when it sends `X-XPS-Test: 1` together with the admin bearer token, so a headed test browser
- * can opt in but nobody else can hide their exports. `trusted` = the opt-in carried a valid token.
+ * admin stats. A request is a test when
+ *  - it sends `X-XPS-Test: 1` together with the admin bearer token (`trusted`: also skips the rate limit),
+ *  - its User-Agent is not a browser's: every browser's starts with "Mozilla/" (node, curl,
+ *    python-requests and an empty UA do not), or it is a headless Chrome (Playwright/Puppeteer),
+ *  - or it comes from an internal IP / IPv6 /64 (internal_ips, cached per isolate for a minute).
+ * Nobody else can hide their exports: all of these are either admin-controlled or non-browser traffic.
  */
-async function isTestExport(request: Request, env: Env): Promise<{ isTest: boolean; trusted: boolean }> {
+async function isTestExport(request: Request, env: Env, ip: string | null): Promise<{ isTest: boolean; trusted: boolean }> {
   const trusted = request.headers.get("X-XPS-Test")?.trim() === "1" && (await authorized(request, env));
-  const headless = /HeadlessChrome/.test(request.headers.get("User-Agent") ?? "");
-  return { isTest: trusted || headless, trusted };
+  if (trusted || isTestUserAgent(request.headers.get("User-Agent"))) return { isTest: true, trusted };
+  return { isTest: !!matchIp(await internalIpRules(env), ip), trusted };
 }
 
 /* -------------------------------------------------------------- admin */
@@ -230,6 +251,7 @@ interface ExportRow {
   viewport_w: number | null;
   viewport_h: number | null;
   is_test: number;
+  is_owner: number;
 }
 
 const toRecord = (r: ExportRow): ExportRecord => ({
@@ -256,6 +278,7 @@ const toRecord = (r: ExportRow): ExportRecord => ({
   viewportWidth: r.viewport_w,
   viewportHeight: r.viewport_h,
   isTest: r.is_test === 1,
+  isOwner: r.is_owner === 1,
 });
 
 const encodeCursor = (createdAt: number, id: string) => btoa(`${createdAt}:${id}`).replace(/=+$/, "");
@@ -274,6 +297,28 @@ export async function handleAdmin(request: Request, env: Env, pathname: string, 
   if (!(await authorized(request, env))) return fail("Unauthorized", 401, { ...cors, "WWW-Authenticate": 'Bearer realm="xpost-studio-admin"' });
   const url = new URL(request.url);
   const includeTests = url.searchParams.get("includeTests") === "1";
+  const includeOwner = url.searchParams.get("includeOwner") === "1";
+  const method = request.method;
+  const only = (...allowed: string[]) => (allowed.includes(method) ? null : fail("Method not allowed", 405, { ...cors, Allow: [...allowed, "OPTIONS"].join(", ") }));
+
+  if (pathname === "/api/admin/internal-ips" || pathname.startsWith("/api/admin/internal-ips/")) return handleInternalIps(request, env, pathname, cors);
+  if (pathname === "/api/admin/owner-device") return handleOwnerDevice(request, env, cors);
+  if (pathname === "/api/admin/whoami-ip") {
+    const bad = only("GET");
+    if (bad) return bad;
+    const ip = request.headers.get("CF-Connecting-IP");
+    const p = parseIp(ip);
+    const rule = matchIp(await internalIpRules(env, true), ip);
+    return json(
+      { ok: true, ip, family: p ? (p.v === 4 ? "ipv4" : "ipv6") : null, prefix64: prefix64(ip), internal: rule?.key ?? null, ownerDevice: !!(await ownerDevice(request, env)) },
+      200,
+      cors,
+    );
+  }
+  {
+    const bad = only("GET");
+    if (bad) return bad;
+  }
 
   if (pathname === "/api/admin/exports") {
     const limit = Math.min(200, Math.max(1, Math.floor(Number(url.searchParams.get("limit") ?? 50)) || 50));
@@ -295,6 +340,7 @@ export async function handleAdmin(request: Request, env: Env, pathname: string, 
     }
     // A lookup of one stamp / export id always finds it (test images must verify too).
     if (!includeTests && !exportId) where.push("is_test = 0");
+    if (!includeOwner && !exportId) where.push("is_owner = 0");
     for (const [param, col] of [
       ["postId", "post_id"],
       ["ip", "ip"],
@@ -325,7 +371,7 @@ export async function handleAdmin(request: Request, env: Env, pathname: string, 
     const days = Math.min(366, Math.max(1, Math.floor(Number(url.searchParams.get("days") ?? 30)) || 30));
     const since = Date.now() - days * 86_400_000;
     const top = Math.min(100, Math.max(1, Math.floor(Number(url.searchParams.get("top") ?? 20)) || 20));
-    const real = includeTests ? "" : " AND is_test = 0"; // a constant, never user input
+    const real = (includeTests ? "" : " AND is_test = 0") + (includeOwner ? "" : " AND is_owner = 0"); // constants, never user input
     const [total, inRange, perDay, posts, countries, formats] = await env.DB.batch([
       env.DB.prepare(`SELECT COUNT(*) AS n FROM exports WHERE 1 = 1${real}`),
       env.DB.prepare(`SELECT COUNT(*) AS n FROM exports WHERE created_at >= ?${real}`).bind(since),
@@ -345,6 +391,7 @@ export async function handleAdmin(request: Request, env: Env, pathname: string, 
       ok: true,
       days,
       includeTests,
+      includeOwner,
       total: n(total),
       totalInRange: n(inRange),
       perDay: perDay.results as ExportStatsResponse["perDay"],
@@ -356,4 +403,94 @@ export async function handleAdmin(request: Request, env: Env, pathname: string, 
   }
 
   return fail("Not found", 404, cors);
+}
+
+/* ------------------------------------------------------- internal IPs */
+
+interface InternalIpRow {
+  ip: string;
+  label: string | null;
+  created_at: number | null;
+}
+const toInternalIp = (r: InternalIpRow): InternalIp => ({ ip: r.ip, label: r.label, createdAt: r.created_at });
+
+/**
+ * Marks the existing exports from `rule` as tests and returns how many changed. Matching runs in
+ * JS on the distinct IPs (so any textual form of an IPv6 address matches), then updates by exact ip.
+ */
+async function flagExistingExports(env: Env, rule: IpRule): Promise<number> {
+  const family = rule.v === 6 ? "instr(ip, ':') > 0" : "instr(ip, '.') > 0";
+  const { results } = await env.DB.prepare(`SELECT DISTINCT ip FROM exports WHERE is_test = 0 AND ip IS NOT NULL AND ${family}`).all<{ ip: string }>();
+  const ips = results.map((r) => r.ip).filter((ip) => matchIp([rule], ip));
+  let changed = 0;
+  for (let i = 0; i < ips.length; i += 90) {
+    const chunk = ips.slice(i, i + 90); // D1 allows 100 bound parameters per statement
+    const r = await env.DB.prepare(`UPDATE exports SET is_test = 1 WHERE is_test = 0 AND ip IN (${chunk.map(() => "?").join(",")})`)
+      .bind(...chunk)
+      .run();
+    changed += r.meta.changes ?? 0;
+  }
+  return changed;
+}
+
+async function handleInternalIps(request: Request, env: Env, pathname: string, cors: JsonHeaders): Promise<Response> {
+  const base = "/api/admin/internal-ips";
+  if (pathname === base && request.method === "GET") {
+    const { results } = await env.DB.prepare("SELECT ip, label, created_at FROM internal_ips ORDER BY created_at DESC, ip").all<InternalIpRow>();
+    return json({ ok: true, items: results.map(toInternalIp) }, 200, cors);
+  }
+  if (pathname === base && request.method === "POST") {
+    let body: Record<string, unknown>;
+    try {
+      body = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return fail("Invalid JSON", 400, cors);
+    }
+    const rule = parseIpRule(typeof body?.ip === "string" ? body.ip : "");
+    if ("error" in rule) return fail(rule.error, 400, cors);
+    const label = cleanStr(body.label, 100);
+    const existing = await env.DB.prepare("SELECT ip FROM internal_ips WHERE ip = ?").bind(rule.key).first();
+    await env.DB.prepare("INSERT INTO internal_ips (ip, label, created_at) VALUES (?1, ?2, ?3) ON CONFLICT (ip) DO UPDATE SET label = COALESCE(excluded.label, internal_ips.label)")
+      .bind(rule.key, label, Date.now())
+      .run();
+    invalidateInternalIps();
+    const flagged = await flagExistingExports(env, rule);
+    const row = await env.DB.prepare("SELECT ip, label, created_at FROM internal_ips WHERE ip = ?").bind(rule.key).first<InternalIpRow>();
+    return json({ ok: true, created: !existing, item: row ? toInternalIp(row) : null, flagged }, existing ? 200 : 201, cors);
+  }
+  if (pathname.startsWith(base + "/") && request.method === "DELETE") {
+    let raw: string;
+    try {
+      raw = decodeURIComponent(pathname.slice(base.length + 1));
+    } catch {
+      return fail("Invalid IP", 400, cors);
+    }
+    const rule = parseIpRule(raw);
+    const key = "key" in rule ? rule.key : raw;
+    // Removing an IP does not un-flag its exports: they were made from that IP while it was internal.
+    const r = await env.DB.prepare("DELETE FROM internal_ips WHERE ip = ?").bind(key).run();
+    invalidateInternalIps();
+    if (!r.meta.changes) return fail("No such internal IP", 404, cors);
+    return json({ ok: true, removed: key }, 200, cors);
+  }
+  return fail("Method not allowed", 405, { ...cors, Allow: pathname === base ? "GET, POST, OPTIONS" : "DELETE, OPTIONS" });
+}
+
+/* ------------------------------------------------------- owner device */
+
+/**
+ * GET: is this browser marked as the owner's? POST: mark it (sets the HttpOnly xps_owner cookie;
+ * an existing valid one keeps its device id). DELETE: unmark it (clears the cookie).
+ * Exports from a marked browser get is_owner = 1. The cookie is keyed with ADMIN_TOKEN, so rotating
+ * the token unmarks every device.
+ */
+async function handleOwnerDevice(request: Request, env: Env, cors: JsonHeaders): Promise<Response> {
+  const current = await ownerDevice(request, env);
+  if (request.method === "GET") return json({ ok: true, ownerDevice: !!current }, 200, cors);
+  if (request.method === "POST") {
+    const deviceId = current ?? newDeviceId();
+    return json({ ok: true, ownerDevice: true }, 200, { ...cors, "Set-Cookie": ownerSetCookie(await ownerCookieValue(deviceId, env.ADMIN_TOKEN)) });
+  }
+  if (request.method === "DELETE") return json({ ok: true, ownerDevice: false }, 200, { ...cors, "Set-Cookie": ownerClearCookie() });
+  return fail("Method not allowed", 405, { ...cors, Allow: "GET, POST, DELETE, OPTIONS" });
 }

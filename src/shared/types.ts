@@ -333,8 +333,13 @@ export interface ExportRecord {
   clientTz: string | null;
   viewportWidth: number | null;
   viewportHeight: number | null;
-  /** Made by an automated test (headless browser, or X-XPS-Test with the admin token). */
+  /**
+   * Made by an automated test: X-XPS-Test with the admin token, a non-browser or headless User-Agent,
+   * or an internal IP (see /api/admin/internal-ips).
+   */
   isTest: boolean;
+  /** Made from a browser the owner marked with the xps_owner cookie (/api/admin/owner-device). */
+  isOwner: boolean;
 }
 
 export interface ExportListResponse {
@@ -349,10 +354,20 @@ export interface ExportStatsResponse {
   days: number;
   /** Whether test exports are counted (`includeTests=1`); they are left out by default. */
   includeTests: boolean;
+  /** Whether the owner's own exports are counted (`includeOwner=1`); they are left out by default. */
+  includeOwner: boolean;
   total: number;
   totalInRange: number;
   perDay: { day: string; count: number }[];
   topPosts: { postId: string; count: number }[];
   countries: { country: string; count: number }[];
   formats: { format: string; count: number }[];
+}
+
+/** An entry of /api/admin/internal-ips: exports from it are tests. */
+export interface InternalIp {
+  /** Canonical IPv4 / IPv6 address, or an IPv6 /64 prefix like "2600:4040:a33a:a300::/64". */
+  ip: string;
+  label: string | null;
+  createdAt: number | null;
 }
