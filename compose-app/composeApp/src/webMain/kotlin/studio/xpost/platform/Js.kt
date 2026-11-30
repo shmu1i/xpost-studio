@@ -74,6 +74,14 @@ fun removeBootSplash(): Unit = js("{ var l = document.getElementById('boot'); if
 
 fun openUrl(url: String): Unit = js("window.open(url, '_blank', 'noopener')")
 
+/** Hands a mailto: link to the mail app (no empty tab). */
+fun openMailto(url: String): Unit = js("{ var a = document.createElement('a'); a.href = url; document.body.appendChild(a); a.click(); a.remove(); }")
+
+/** The host the app is served from (e.g. "example.org" or "localhost:8090"). */
+fun locationHost(): String = js("location.host")
+
+fun encodeUriComponent(s: String): String = js("encodeURIComponent(s)")
+
 // ---------------------------------------------------------------------------------- fetch
 
 private fun fetchTextJs(url: String, method: String, body: String?, ok: (Int, String) -> Unit, err: (String) -> Unit): Unit = js(

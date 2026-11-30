@@ -115,7 +115,7 @@ internal fun EditTab(app: AppState) {
 
 /** A labelled native text field drawn as an M3-style box. */
 @Composable
-private fun Field(app: AppState, label: String, value: String, placeholder: String, kind: String, height: Dp = 52.dp, onChange: (String) -> Unit) {
+internal fun Field(app: AppState, label: String, value: String, placeholder: String, kind: String, height: Dp = 52.dp, onChange: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     // The field owns its text while focused (the model may normalise it, e.g. the handle).

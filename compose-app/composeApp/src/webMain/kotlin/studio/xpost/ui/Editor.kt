@@ -251,32 +251,34 @@ private fun BasicPanel(app: AppState, doc: RenderDoc, tallness: Float) {
             SizeChooser(app, Modifier.padding(horizontal = 16.dp))
             TallHint(app, tallness)
             Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(
-                    onClick = { vibrate(8); app.sheet = SheetKind.Customize }, modifier = Modifier.height(56.dp), shapes = ButtonDefaults.shapes(),
-                    contentPadding = TIGHT,
-                ) { Icon(AppIcons.Tune, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Customize") }
-                FilledTonalButton(
-                    onClick = {
-                        vibrate(10)
-                        if (!ex.busy) {
-                            ex.startCopy { res -> if (res.startsWith("error") || res == "unsupported") app.snackbar = "Couldn't copy here — use Save instead" }
-                            scope.launch { ex.run(Purpose.Copy) }
-                        }
-                    },
-                    modifier = Modifier.height(56.dp), enabled = !ex.busy, shapes = ButtonDefaults.shapes(), contentPadding = TIGHT,
-                ) { Icon(AppIcons.Copy, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Copy") }
+            // Customize | Copy | Share | Save: three compact tool buttons (icon over label) and Save as the
+            // wide primary action, so the row fits a 360 px phone without crowding.
+            val pct = "${(ex.progress * 100).roundToInt()}%"
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ToolButton(AppIcons.Tune, "Customize", Modifier.weight(1.15f), outlined = true) { vibrate(8); app.sheet = SheetKind.Customize }
+                ToolButton(AppIcons.Copy, if (ex.purpose == Purpose.Copy) pct else "Copy", Modifier.weight(0.95f), enabled = !ex.busy || ex.purpose == Purpose.Copy, description = "Copy picture") {
+                    vibrate(10)
+                    if (!ex.busy) {
+                        ex.startCopy { res -> if (res.startsWith("error") || res == "unsupported") app.snackbar = "Couldn't copy here — use Save instead" }
+                        scope.launch { ex.run(Purpose.Copy) }
+                    }
+                }
+                ToolButton(AppIcons.ShareRound, if (ex.purpose == Purpose.Share) pct else "Share", Modifier.weight(0.95f), enabled = !ex.busy || ex.purpose == Purpose.Share, description = "Share picture") {
+                    vibrate(10)
+                    ex.shareTap(nowMs())
+                }
                 Button(
                     onClick = {
                         vibrate(12)
                         val tap = nowMs()
                         if (!ex.busy) scope.launch { ex.run(Purpose.Save, tap) }
                     },
-                    modifier = Modifier.weight(1f).height(56.dp).semantics { contentDescription = "Save picture" }, shapes = ButtonDefaults.shapes(),
-                    contentPadding = TIGHT,
+                    modifier = Modifier.weight(1.35f).height(56.dp).semantics { contentDescription = "Save picture" }, shapes = ButtonDefaults.shapes(),
+                    enabled = !ex.busy || ex.purpose == Purpose.Save || ex.purpose == Purpose.Download,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
                 ) {
-                    if (ex.busy) Text("${(ex.progress * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
-                    else { Icon(AppIcons.Save, null, Modifier.size(22.dp)); Spacer(Modifier.width(8.dp)); Text("Save", style = MaterialTheme.typography.titleMedium) }
+                    if (ex.busy && (ex.purpose == Purpose.Save || ex.purpose == Purpose.Download)) Text(pct, style = MaterialTheme.typography.titleMedium)
+                    else { Icon(AppIcons.Save, null, Modifier.size(22.dp)); Spacer(Modifier.width(6.dp)); Text("Save", style = MaterialTheme.typography.titleMedium, maxLines = 1) }
                 }
             }
             AnimatedVisibility(ex.busy) {
@@ -288,6 +290,23 @@ private fun BasicPanel(app: AppState, doc: RenderDoc, tallness: Float) {
             }
         }
     }
+}
+
+/** A compact 56 dp action: icon over a short label (outlined for Customize, tonal otherwise). */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ToolButton(icon: ImageVector, label: String, modifier: Modifier, outlined: Boolean = false, enabled: Boolean = true, description: String = label, onClick: () -> Unit) {
+    val mod = modifier.height(56.dp).semantics { contentDescription = description }
+    val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp)
+    val content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, Modifier.size(20.dp))
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+        }
+    }
+    if (outlined) OutlinedButton(onClick = onClick, modifier = mod, enabled = enabled, shapes = ButtonDefaults.shapes(), contentPadding = pad, content = content)
+    else FilledTonalButton(onClick = onClick, modifier = mod, enabled = enabled, shapes = ButtonDefaults.shapes(), contentPadding = pad, content = content)
 }
 
 @Composable
@@ -388,7 +407,6 @@ fun StyleThumb(env: CardEnv, label: String, selected: Boolean, w: Dp = 64.dp, h:
 }
 
 private val QUICK_SIZES = listOf(SizeMode.Auto to AppIcons.Sparkle, SizeMode.Square to AppIcons.Square, SizeMode.Story to AppIcons.Story, SizeMode.Wide to AppIcons.Wide)
-private val TIGHT = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

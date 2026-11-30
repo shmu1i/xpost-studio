@@ -1,6 +1,8 @@
 package studio.xpost.data
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import kotlinx.coroutines.CompletableDeferred
@@ -31,6 +33,9 @@ class ImageStore(private val api: Api) : ImageSource {
     private val ready = mutableStateMapOf<String, ImageBitmap>()
     private val skia = mutableMapOf<String, Image>()
     private val pending = mutableMapOf<String, CompletableDeferred<Image?>>()
+    /** Bumped whenever an image arrives (state: a background pre-render restarts with the new pixels). */
+    var version by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
 
     override fun bitmap(url: String): ImageBitmap? = ready[url]
 
@@ -46,6 +51,7 @@ class ImageStore(private val api: Api) : ImageSource {
         if (img != null) {
             skia[url] = img
             ready[url] = img.toComposeImageBitmap()
+            version++
         }
         pending.remove(url)
         d.complete(img)
@@ -92,6 +98,7 @@ class ImageStore(private val api: Api) : ImageSource {
         studio.xpost.platform.storageSet("xps:img:$key", kotlin.io.encoding.Base64.encode(png))
         skia[key] = img
         ready[key] = img.toComposeImageBitmap()
+        version++
         return key
     }
 

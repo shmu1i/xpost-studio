@@ -24,7 +24,7 @@ nothing is cut off, clamped or silently truncated.
 - **Edit or start blank** — fix a post's text, name, handle, date, numbers or photo, or make a post from scratch.
 - **Draw** — pen, highlighter, arrows, boxes, circles, text, numbered steps, emoji stickers, eraser and a
   blur tool that really blurs the saved pixels.
-- **Export** — PNG / JPEG / WebP at up to 4.5×, copy to clipboard.
+- **Export** — PNG / JPEG / WebP at up to 4.5×, copy to clipboard, or share straight to any app (the system share menu, with a caption).
 
 ## Architecture
 
@@ -91,6 +91,14 @@ Paste or share a link and the app designs the picture by itself; everything else
 - **Fingerprint**: `POST /api/exports` stamp (or a local id when offline) in PNG `tEXt`/`iTXt`,
   JPEG XMP + COM, WebP XMP, plus an invisible watermark (`compose-app/watermark/`, decoder shared
   with `/admin`).
+- **Pre-render and Share**: once the preview has been still for a moment, the picture is rendered in the
+  background and its raw pixels are held in the worker (up to a per-device pixel budget). Save, Copy and
+  Share then only fingerprint, watermark and encode, so the share call stays inside the tap's user
+  activation; a slow one gets a "Ready — tap to share" button. Nothing is logged for a pre-render: the
+  stamp is requested per action, so every save / share / copy is exactly one export row. Share uses the
+  Web Share API with the image and a caption (template under Customize → Export, host taken from the
+  page's address, also copied to the clipboard); without file sharing it falls back to text sharing plus
+  a copied picture, or to a sheet of public share links.
 - **Window frames** (`commonMain/.../ui/card/Window.kt`): drawn in Compose (generic shapes, no real logos),
   fixed heights in dp so they scale with every export size. The default ("Match my device") comes from
   User-Agent Client Hints with a UA-string fallback (`platform/Device.kt`).

@@ -153,48 +153,86 @@ object Exporter {
     ): Encoded {
         val stripH = stripHeight(widthPx, watermark?.align ?: 16)
         val job = Encoder.begin(format, widthPx, heightPx, quality, meta, watermark, fileName)
+        renderStrips(inp, scale, widthPx, heightPx, stripH, job, onProgress, 1, content)
+        val e0 = nowMs()
+        return Encoder.end(job).also { Stats.finish += nowMs() - e0 }
+    }
+
+    /**
+     * Renders like [renderToEncoder], but the worker only keeps the raw pixels (no watermark, no
+     * encoding; see [Encoder.finalize]). Strips are aligned to [align] (the watermark cell rows of the
+     * scale) so the watermark can be embedded later. Returns the held render's id; cancellation
+     * (a background pre-render overtaken by a change) frees it.
+     */
+    suspend fun renderToHold(
+        inp: RenderInputs,
+        scale: Float,
+        widthPx: Int,
+        heightPx: Int,
+        align: Int,
+        pauseMs: Long,
+        onProgress: (Float) -> Unit,
+        content: @Composable () -> Unit,
+    ): Int {
+        val job = Encoder.beginHold(widthPx, heightPx)
         try {
-            val yState = mutableIntStateOf(0)
-            val size = IntArray(2)
-            var y = 0
-            var t = 0L
-            val sceneH = min(stripH, heightPx)
-            GlBackdrop.deviceWidth = widthPx
-            GlBackdrop.deviceHeight = sceneH
-            ImageComposeScene(widthPx, sceneH, Density(scale, 1f), content = {
-                Provide(inp, null, GlBackdrop, sceneH) {
-                    Layout(content) { m, c ->
-                        val p = m[0].measure(Constraints())
-                        size[0] = p.width; size[1] = p.height
-                        layout(c.maxWidth, c.maxHeight) { p.place(0, -yState.intValue) }
-                    }
-                }
-            }).use { scene ->
-                val l0 = nowMs()
-                while (y < heightPx) {
-                    yState.intValue = y
-                    val h = min(stripH, heightPx - y)
-                    t += 16_000_000L
-                    val r0 = nowMs()
-                    val img = scene.render(t)
-                    val r1 = nowMs()
-                    Encoder.strip(job, img, widthPx, h, y)
-                    img.close()
-                    Stats.render += r1 - r0
-                    Stats.handoff += nowMs() - r1
-                    Stats.strips++
-                    y += h
-                    onProgress(y.toFloat() / heightPx)
-                    val d0 = nowMs()
-                    delay(1) // let the browser paint and handle input between strips
-                    Stats.yielded += nowMs() - d0
-                }
-                Stats.loop += nowMs() - l0
-            }
-            val e0 = nowMs()
-            return Encoder.end(job).also { Stats.finish += nowMs() - e0 }
+            renderStrips(inp, scale, widthPx, heightPx, stripHeight(widthPx, align), job, onProgress, pauseMs, content)
+            Encoder.end(job)
+            return job
         } catch (e: Throwable) {
+            Encoder.drop(job)
             throw e
+        }
+    }
+
+    /** Renders [content] strip by strip into worker job [job]. Yields [pauseMs] between strips so the UI stays responsive. */
+    private suspend fun renderStrips(
+        inp: RenderInputs,
+        scale: Float,
+        widthPx: Int,
+        heightPx: Int,
+        stripH: Int,
+        job: Int,
+        onProgress: (Float) -> Unit,
+        pauseMs: Long,
+        content: @Composable () -> Unit,
+    ) {
+        val yState = mutableIntStateOf(0)
+        val size = IntArray(2)
+        var y = 0
+        var t = 0L
+        val sceneH = min(stripH, heightPx)
+        GlBackdrop.deviceWidth = widthPx
+        GlBackdrop.deviceHeight = sceneH
+        ImageComposeScene(widthPx, sceneH, Density(scale, 1f), content = {
+            Provide(inp, null, GlBackdrop, sceneH) {
+                Layout(content) { m, c ->
+                    val p = m[0].measure(Constraints())
+                    size[0] = p.width; size[1] = p.height
+                    layout(c.maxWidth, c.maxHeight) { p.place(0, -yState.intValue) }
+                }
+            }
+        }).use { scene ->
+            val l0 = nowMs()
+            while (y < heightPx) {
+                yState.intValue = y
+                val h = min(stripH, heightPx - y)
+                t += 16_000_000L
+                val r0 = nowMs()
+                val img = scene.render(t)
+                val r1 = nowMs()
+                Encoder.strip(job, img, widthPx, h, y)
+                img.close()
+                Stats.render += r1 - r0
+                Stats.handoff += nowMs() - r1
+                Stats.strips++
+                y += h
+                onProgress(y.toFloat() / heightPx)
+                val d0 = nowMs()
+                delay(pauseMs) // let the browser paint and handle input between strips
+                Stats.yielded += nowMs() - d0
+            }
+            Stats.loop += nowMs() - l0
         }
     }
 }
@@ -219,15 +257,17 @@ class Metadata(val text: List<Pair<String, String>>, val xmp: String)
 internal object Encoder {
     class Job(val id: Int, val ready: Boolean)
 
+    private fun spec(format: Format, w: Int, h: Int, quality: Float, meta: Metadata, wm: WatermarkSpec?): String = buildString {
+        append("{\"format\":\"").append(if (format == Format.Jpeg) "jpeg" else format.ext).append("\",")
+        append("\"width\":").append(w).append(",\"height\":").append(h).append(",\"quality\":").append(quality).append(',')
+        append("\"text\":[").append(meta.text.joinToString(",") { (k, v) -> "[${jsonStr(k)},${jsonStr(v)}]" }).append("],")
+        append("\"xmp\":").append(jsonStr(meta.xmp)).append(',')
+        append("\"wm\":").append(if (wm == null) "null" else "{\"exportId\":${jsonStr(wm.exportId)},\"cellPx\":${wm.cellPx}}")
+        append('}')
+    }
+
     suspend fun begin(format: Format, w: Int, h: Int, quality: Float, meta: Metadata, wm: WatermarkSpec?, name: String): Int {
-        val spec = buildString {
-            append("{\"format\":\"").append(if (format == Format.Jpeg) "jpeg" else format.ext).append("\",")
-            append("\"width\":").append(w).append(",\"height\":").append(h).append(",\"quality\":").append(quality).append(',')
-            append("\"text\":[").append(meta.text.joinToString(",") { (k, v) -> "[${jsonStr(k)},${jsonStr(v)}]" }).append("],")
-            append("\"xmp\":").append(jsonStr(meta.xmp)).append(',')
-            append("\"wm\":").append(if (wm == null) "null" else "{\"exportId\":${jsonStr(wm.exportId)},\"cellPx\":${wm.cellPx}}")
-            append('}')
-        }
+        val spec = spec(format, w, h, quality, meta, wm)
         return suspendCancellableCoroutine { c ->
             var id = 0
             id = encBegin(spec, name, { _ -> c.resume(id) }, { h, wmk, err -> done[id]?.invoke(h, wmk, err) }, { msg ->
@@ -235,6 +275,24 @@ internal object Encoder {
             })
         }
     }
+
+    /** A held job: strips are kept raw by the worker until [finalize]. */
+    suspend fun beginHold(w: Int, h: Int): Int = suspendCancellableCoroutine { c ->
+        var id = 0
+        id = encHold(w, h, { _ -> c.resume(id) }, { hnd, wmk, err -> done[id]?.invoke(hnd, wmk, err) }, { msg ->
+            errors[id]?.invoke(msg) ?: run { if (c.isActive) c.resumeWithException(RuntimeException(msg)) }
+        })
+    }
+
+    /** Watermarks and encodes held render [held] (it stays held, so it can be finalized again). */
+    suspend fun finalize(held: Int, format: Format, w: Int, h: Int, quality: Float, meta: Metadata, wm: WatermarkSpec?, name: String): Encoded =
+        suspendCancellableCoroutine { c ->
+            encFinalize(held, spec(format, w, h, quality, meta, wm), name, { hnd, wmk, err -> c.resume(Encoded(hnd, w, h, blobSize(hnd), wmk, err)) }, { msg ->
+                c.resumeWithException(RuntimeException(msg))
+            })
+        }
+
+    fun drop(job: Int) { done.remove(job); errors.remove(job); encDrop(job) }
 
     private val done = mutableMapOf<Int, (Int, Boolean, String) -> Unit>()
     private val errors = mutableMapOf<Int, (String) -> Unit>()
@@ -288,6 +346,11 @@ private fun encStripFromBytes(id: Int, bytes: org.khronos.webgl.Int8Array, width
     js("window.XPS.encStripFromBytes(id, bytes, width, height, y, bgra, cb)")
 
 private fun encEnd(id: Int): Unit = js("window.XPS.encEnd(id)")
+private fun encHold(w: Int, h: Int, onReady: (Boolean) -> Unit, onDone: (Int, Boolean, String) -> Unit, onError: (String) -> Unit): Int =
+    js("window.XPS.encHold(w, h, onReady, onDone, onError)")
+private fun encFinalize(src: Int, spec: String, name: String, onDone: (Int, Boolean, String) -> Unit, onError: (String) -> Unit): Unit =
+    js("window.XPS.encFinalize(src, spec, name, onDone, onError)")
+private fun encDrop(id: Int): Unit = js("window.XPS.encDrop(id)")
 private fun hasSkiaMemory(): Boolean = js("window.XPS.hasSkiaMemory()")
 internal fun blobSize(h: Int): Int = js("window.XPS.blobSize(h)")
 

@@ -58,6 +58,8 @@ data class Prefs(
     /** null = suggest automatically for very tall images. */
     val split: Boolean? = null,
     val appTheme: String = "system",
+    /** Share caption template ({handle}, {url}, {domain}); null = [DEFAULT_CAPTION]. */
+    val caption: String? = null,
 ) {
     val isAuto: Boolean get() = theme == null && wallpaper == null && solid == null && gradient == null && tone == null && radius == null &&
         shadow == null && grain == null && vignette == null && border == null && fontSize == null && cardWidth == null && padding == null && size == SizeMode.Auto &&
@@ -76,6 +78,20 @@ data class Prefs(
         fun save(p: Prefs) = storageSet(KEY, json.encodeToString(serializer(), p))
     }
 }
+
+/** Default share caption: who posted it and where it was clipped, then the post's link and the site's. */
+const val DEFAULT_CAPTION = "Post by @{handle} · clipped with {domain}\n{url}\nhttps://{domain}"
+
+/**
+ * Fills a caption template. [url] is empty for posts made by hand; lines left empty by a
+ * placeholder are dropped. [domain] is the host the app is served from (never hardcoded).
+ */
+fun fillCaption(template: String, handle: String, url: String, domain: String): String =
+    template.lines().mapNotNull { line ->
+        val hadPlaceholder = "{" in line
+        val out = line.replace("{handle}", handle).replace("{url}", url).replace("{domain}", domain).trimEnd()
+        if (out.isBlank() && hadPlaceholder) null else out
+    }.joinToString("\n").trim()
 
 fun Color.argb(): Long = toArgb().toLong() and 0xFFFFFFFFL
 fun colorOf(argb: Long): Color = Color(argb.toInt())
